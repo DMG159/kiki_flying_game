@@ -66,6 +66,16 @@ export class Builder {
       for (const t of [0, 2.3, 4.1]) { const p = c.clone().addScaledVector(u, Math.cos(t) * s).addScaledVector(w, Math.sin(t) * s); this.pos.push(p.x, p.y, p.z); this.nor.push(N.x, N.y, N.z); this.col.push(this.c.r, this.c.g, this.c.b) }
     }
   }
+  /** The shapes split over a square grid, so that the parts out of sight are skipped. */
+  tiles(size: number) {
+    const groups = new Map<string, number[]>()
+    for (let i = 0; i < this.pos.length; i += 9) { const k = Math.floor(this.pos[i] / size) + ',' + Math.floor(this.pos[i + 2] / size), g = groups.get(k); if (g) g.push(i); else groups.set(k, [i]) }
+    return [...groups.values()].map((list) => {
+      const g = new BufferGeometry()
+      for (const [name, from] of [['position', this.pos], ['normal', this.nor], ['color', this.col]] as const) { const d = new Float32Array(list.length * 9); list.forEach((i, j) => { for (let k = 0; k < 9; k++) d[j * 9 + k] = from[i + k] }); g.setAttribute(name, new BufferAttribute(d, 3)) }
+      return g
+    })
+  }
   build() {
     const g = new BufferGeometry()
     g.setAttribute('position', new BufferAttribute(new Float32Array(this.pos), 3))

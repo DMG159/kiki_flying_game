@@ -1,4 +1,4 @@
-import { DataTexture, DataUtils, HalfFloatType, LinearFilter, PlaneGeometry, RedFormat } from 'three'
+import { Box3, BufferGeometry, DataTexture, DataUtils, HalfFloatType, LinearFilter, PlaneGeometry, RedFormat, Sphere, Vector3 } from 'three'
 import { fbm, mix, smooth } from './noise'
 
 /** The land spans -HALF..HALF on x and z. The sea is at y = 0, and north is -z. */
@@ -68,13 +68,22 @@ export function solidTop(x: number, z: number) {
   return Math.max(0, t, height(x, z))
 }
 
-export function terrainGeometry() {
+/** The land as square tiles that share their points. */
+export function terrainTiles() {
   const seg = 340
   const g = new PlaneGeometry(HALF * 2, HALF * 2, seg, seg).rotateX(-Math.PI / 2)
   const p = g.attributes.position
   for (let i = 0; i < p.count; i++) p.setY(i, height(p.getX(i), p.getZ(i)))
   g.computeVertexNormals()
-  return g
+  const T = 34, all = g.index!.array, out: BufferGeometry[] = []
+  for (let a = 0; a < seg; a += T) for (let b = 0; b < seg; b += T) {
+    const index: number[] = [], box = new Box3(), v = new Vector3()
+    for (let j = a; j < a + T; j++) for (let i = b; i < b + T; i++) for (let k = 0; k < 6; k++) { const n = all[(j * seg + i) * 6 + k]; index.push(n); box.expandByPoint(v.fromBufferAttribute(p, n)) }
+    if (box.max.y < -9) continue // Deep sea floor is never seen.
+    const t = new BufferGeometry(); for (const name of ['position', 'normal', 'uv']) t.setAttribute(name, g.attributes[name])
+    t.setIndex(index); t.boundingBox = box; t.boundingSphere = box.getBoundingSphere(new Sphere()); out.push(t)
+  }
+  return out
 }
 
 /** Land height for the sea shader, which draws shallows and foam from it. */

@@ -33,6 +33,7 @@ To install it as an app, host `dist/` on any HTTPS site, open it on the phone an
 - `src/music.ts`: the waltz, an original piece written for this game and played in code, so it needs no license
 - `src/houses.ts`: the nine building styles. Which quarter favours which style is set by `quarter` in `src/world.ts`
 - `src/railway.ts`: the line, its bridges, tunnels and station, and the train
+- `src/quality.ts`: detail levels, and the governor that picks one from how fast frames run
 - `src/paint.ts`: materials, the oil-paint filter, and the day, dusk and night palettes (`MOODS`)
 
 ## Checking the look

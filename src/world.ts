@@ -1,9 +1,10 @@
 import { BufferAttribute, BufferGeometry, Color, DoubleSide, Group, IcosahedronGeometry, InstancedBufferAttribute, InstancedBufferGeometry, InstancedMesh, Matrix4, Mesh, Object3D, PlaneGeometry, Points, Quaternion, SphereGeometry, Vector3, type Material } from 'three'
+import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
 import { Builder } from './builder'
 import { houseBuilder, type Style } from './houses'
 import { fbm, noise, rng } from './noise'
 import { buildRailway, buildTrain } from './railway'
-import { BAY, HALF, LIGHTHOUSE, VIADUCT, height, heightTexture, stamp, terrainGeometry, townWeight } from './terrain'
+import { BAY, HALF, LIGHTHOUSE, VIADUCT, height, heightTexture, stamp, terrainTiles, townWeight } from './terrain'
 import { GLOW, ROOF_CODE, TERRAIN_CODE, cloudMaterial, lightsMaterial, meadowMaterial, paint, waterMaterial } from './paint'
 
 
@@ -152,11 +153,13 @@ export function buildWorld() {
     for (let k = 0; k < 5; k++) { const a = rand() * 6.3, X = x + Math.cos(a) * 14, Z = z + Math.sin(a) * 14; walls.at(X, height(X, Z), Z, a); walls.tube(0, 0, 0, 1.2, 1.2, 1.7, '#dcb65c', 9) }
   }
 
-  const add = (g: BufferGeometry, m: Material, cast = true) => { const o = new Mesh(g, m); o.castShadow = cast; o.receiveShadow = true; root.add(o); return o }
-  add(walls.build(), wallMat)
-  add(roofs.build(), paint({ vertexColors: true, scale: 0.7, strength: 0.24, code: ROOF_CODE, side: DoubleSide }))
-  add(panes.build(), paint({ vertexColors: true, scale: 0.6, strength: 0.4, glow: GLOW }), false)
-  add(terrainGeometry(), paint({ code: TERRAIN_CODE, scale: 0.22, strength: 0.22 }), false)
+  const add = (g: BufferGeometry, m: Material, cast = true) => { const o = new Mesh(g, m); o.castShadow = cast; o.receiveShadow = true; o.matrixAutoUpdate = false; root.add(o) }
+  const TILE = 220
+  for (const g of walls.tiles(TILE)) add(g, wallMat)
+  const roofMat = paint({ vertexColors: true, scale: 0.7, strength: 0.24, code: ROOF_CODE, side: DoubleSide }), glass = paint({ vertexColors: true, scale: 0.6, strength: 0.4, glow: GLOW }), landMat = paint({ code: TERRAIN_CODE, scale: 0.22, strength: 0.22 })
+  for (const g of roofs.tiles(TILE)) add(g, roofMat)
+  for (const g of panes.tiles(TILE)) add(g, glass, false)
+  for (const g of terrainTiles()) add(g, landMat, false)
   const hmap = heightTexture()
   const sea = new Mesh(new PlaneGeometry(9000, 9000).rotateX(-Math.PI / 2), waterMaterial(hmap)); root.add(sea)
 
@@ -183,10 +186,23 @@ export function buildWorld() {
   const sway = 'transformed.x+=sin(uTime*1.3+(instanceMatrix[3].x+instanceMatrix[3].z)*.08)*.012*position.y*position.y*.4;'
   const leaf = paint({ vertexColors: true, scale: 1.5, strength: 0.5, vertex: sway, side: DoubleSide })
   const tint = new Color()
+  // Trees stand in groves. A grove out of sight is skipped, and a distant one uses simple shapes.
+  const simple = [new Builder(), new Builder(), new Builder()]
+  simple[0].tube(0, -1, 0, 0.5, 0.35, 5, '#5d4636', 4); simple[0].blob(0, 6.3, 0, 3.7, '#93ad42', '#28501f', 0.92)
+  for (let i = 0; i < 3; i++) simple[1].tube(0, 1.7 + i * 3.1, 0, 3.1 - i * 0.8, 0, 4.9, ['#23503a', '#2f613d', '#417046'][i], 6)
+  simple[2].blob(0, 6, 0, 1.45, '#4d7a3c', '#1f4a2c', 3.7, 0)
+  const full = kinds.map((k) => mergeVertices(k.build())), low = simple.map((k) => mergeVertices(k.build()))
+  const groves: { near: InstancedMesh; far: InstancedMesh; x: number; z: number; r: number }[] = []
   spots.forEach((list, k) => {
-    const m = new InstancedMesh(kinds[k].build(), leaf, list.length)
-    list.forEach((mat, i) => { m.setMatrixAt(i, mat); const v = 0.8 + rand() * 0.42; m.setColorAt(i, tint.setRGB(v * (0.92 + rand() * 0.25), v, v * 0.92)) })
-    m.castShadow = m.receiveShadow = true; m.frustumCulled = false; root.add(m)
+    const cells = new Map<string, Matrix4[]>()
+    for (const m of list) { const id = Math.floor(m.elements[12] / 150) + ',' + Math.floor(m.elements[14] / 150), c = cells.get(id); if (c) c.push(m); else cells.set(id, [m]) }
+    for (const cell of cells.values()) {
+      const near = new InstancedMesh(full[k], leaf, cell.length), far = new InstancedMesh(low[k], leaf, cell.length)
+      cell.forEach((mat, i) => { near.setMatrixAt(i, mat); const v = 0.8 + rand() * 0.42; near.setColorAt(i, tint.setRGB(v * (0.92 + rand() * 0.25), v, v * 0.92)) })
+      far.instanceMatrix = near.instanceMatrix; far.instanceColor = near.instanceColor
+      near.castShadow = near.receiveShadow = far.receiveShadow = true; near.computeBoundingSphere(); far.computeBoundingSphere()
+      const s = near.boundingSphere!; groves.push({ near, far, x: s.center.x, z: s.center.z, r: s.radius }); root.add(near, far)
+    }
   })
 
   // Boats.
@@ -200,7 +216,7 @@ export function buildWorld() {
   const fleet = new InstancedMesh(boat.build(), paint({ vertexColors: true, side: DoubleSide }), boats.length)
   fleet.castShadow = true; fleet.frustumCulled = false; root.add(fleet)
 
-  const train = buildTrain(rail, wallMat, paint({ vertexColors: true, glow: GLOW })); root.add(train.root)
+  const train = buildTrain(rail, wallMat, glass); root.add(train.root)
 
   // Hot-air balloons.
   const balloons = [[-210, 175, 210, '#d9573f'], [260, 150, -40, '#e3a93f'], [60, 210, -260, '#4d8a90'], [-420, 190, -60, '#c66b86']].map(([x, y, z, c]) => {
@@ -230,7 +246,7 @@ export function buildWorld() {
     const x = Math.cos(a) * r, z = Math.sin(a) * r
     puffs.push({ m: new Matrix4().compose(new Vector3(x, y, z), new Quaternion(), new Vector3(q, q * 0.3, q)), c: [x, y - 5, z, 46] })
   }
-  const cg = new IcosahedronGeometry(1, 4)
+  const cg = mergeVertices(new IcosahedronGeometry(1, 4).deleteAttribute('uv').deleteAttribute('normal'))
   cg.setAttribute('aCloud', new InstancedBufferAttribute(new Float32Array(puffs.flatMap((p) => p.c)), 4))
   const clouds = new InstancedMesh(cg, cloudMaterial(), puffs.length); puffs.forEach((p, i) => clouds.setMatrixAt(i, p.m)); clouds.frustumCulled = false; root.add(clouds)
 
@@ -250,7 +266,7 @@ export function buildWorld() {
     const rho = 236 + ring * 29 + 1.5, x = BAY.x + Math.sin(a) * rho, z = BAY.z - Math.cos(a) * rho, y = height(x, z)
     lamps.push(x, y + 4.6, z); posts.at(x, y, z); posts.box(0, -1, 0, 0.16, 5.4, 0.16, '#33413f'); posts.box(0, 4.3, 0, 0.5, 0.6, 0.5, '#e9d9a8')
   }
-  add(posts.build(), wallMat)
+  for (const g of posts.tiles(TILE)) add(g, wallMat, false)
   for (let i = 0; i < 9000 && flies.length < 4200; i++) { const x = (rand() - 0.5) * 1200, z = (rand() - 0.5) * 1200, y = height(x, z); if (y > 6 && y < 90 && townWeight(x, z) < 0.05) flies.push(x, y + 1 + rand() * 3, z) }
   points(lamps, lightsMaterial(5, 0)); points(flies, lightsMaterial(0.55, 1.6))
 
@@ -261,7 +277,9 @@ export function buildWorld() {
   const homes = [[0, 380, 90, 24], [240, 540, 60, 40], [-250, 520, 60, 36], [90, 120, 70, 62], [-600, 300, 90, 40], [560, 60, 80, 45]]
 
   const o = new Object3D()
-  const update = (t: number, focus: Vector3) => {
+  const update = (t: number, focus: Vector3, detail: { trees: number; meadow: number }, above: number) => {
+    for (const g of groves) { const d = Math.hypot(g.x - focus.x, g.z - focus.z) - g.r, near = d < detail.trees + (g.near.visible ? 25 : 0); g.near.visible = near; g.far.visible = !near }
+    mg.instanceCount = Math.round(count * detail.meadow); meadow.visible = above < 110
     ;(meadow.material as ReturnType<typeof meadowMaterial>).uniforms.uFocus.value.copy(focus)
     sea.position.set(focus.x, 0, focus.z)
     mills.forEach((m, i) => (m.rotation.z = t * 0.5 + i))

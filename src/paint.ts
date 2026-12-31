@@ -1,4 +1,5 @@
-import { AdditiveBlending, Color, DataTexture, DoubleSide, MeshToonMaterial, NearestFilter, RedFormat, ShaderMaterial, Vector3, type Side, type Texture } from 'three'
+import { AdditiveBlending, Color, DataTexture, DoubleSide, MeshToonMaterial, NearestFilter, RedFormat, ShaderMaterial, Vector3, type Side, type Texture, DataUtils, HalfFloatType, LinearFilter, RGFormat, RepeatWrapping } from 'three'
+import { rng } from './noise'
 
 export const time = { value: 0 }
 
@@ -23,7 +24,8 @@ export function setMood(name: MoodName) {
 }
 setMood('day')
 
-const NOISE = /* glsl */ `
+// The sky is painted once, so it can afford exact noise.
+const NOISE_EXACT = /* glsl */ `
 float h31(vec3 p){p=fract(p*.1031);p+=dot(p,p.zyx+31.32);return fract((p.x+p.y)*p.z);}
 float n3(vec3 p){vec3 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
  return mix(mix(mix(h31(i),h31(i+vec3(1,0,0)),f.x),mix(h31(i+vec3(0,1,0)),h31(i+vec3(1,1,0)),f.x),f.y),
@@ -31,6 +33,20 @@ float n3(vec3 p){vec3 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
 float f3(vec3 p){return n3(p)*.57+n3(p*2.1+7.)*.28+n3(p*4.3+3.)*.15;}
 float dab(float n){return smoothstep(.36,.44,n)*.5+smoothstep(.56,.64,n)*.5;}
 `
+// Everything drawn each frame reads the same kind of noise from a small texture, which is several times cheaper on a phone.
+// Green holds red shifted by one step in z, so one filtered read blends all eight corners.
+const NOISE = /* glsl */ `
+float h31(vec3 p){p=fract(p*.1031);p+=dot(p,p.zyx+31.32);return fract((p.x+p.y)*p.z);}
+uniform highp sampler2D uNoise;
+float n3(vec3 p){vec3 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);vec2 r=textureLod(uNoise,(i.xy+vec2(37.,239.)*i.z+f.xy+.5)/256.,0.).rg;return mix(r.x,r.y,f.z);}
+float f3(vec3 p){return n3(p)*.57+n3(p*2.1+7.)*.28+n3(p*4.3+3.)*.15;}
+float dab(float n){return smoothstep(.36,.44,n)*.5+smoothstep(.56,.64,n)*.5;}
+`
+const uNoise = { value: (() => {
+  const n = 256, d = new Uint16Array(n * n * 2), rand = rng(7), v = Float32Array.from({ length: n * n }, () => rand())
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { const i = (y * n + x) * 2; d[i] = DataUtils.toHalfFloat(v[y * n + x]); d[i + 1] = DataUtils.toHalfFloat(v[((y + 239) % n) * n + ((x + 37) % n)]) }
+  const t = new DataTexture(d, n, n, RGFormat, HalfFloatType); t.wrapS = t.wrapT = RepeatWrapping; t.magFilter = t.minFilter = LinearFilter; t.needsUpdate = true; return t
+})() }
 const HAZE_GLSL = /* glsl */ `
 uniform float uMist;
 vec3 haze(vec3 c,vec3 wp){float d=distance(wp,cameraPosition);
@@ -53,6 +69,7 @@ export function paint({ color = '#ffffff', vertexColors = false, scale = 1, stre
   if (side !== undefined) m.side = side
   m.onBeforeCompile = (s) => {
     s.uniforms.uTime = time
+    s.uniforms.uNoise = uNoise
     s.uniforms.uNight = NIGHT
     s.uniforms.uMist = MIST
     s.uniforms.uHaze = { value: HAZE }
@@ -124,7 +141,7 @@ export const ROOF_CODE = /* glsl */ `
 
 export function waterMaterial(map: Texture) {
   return new ShaderMaterial({
-    uniforms: { uMist: MIST, uTime: time, uHaze: { value: HAZE }, uMap: { value: map }, uSun: { value: SUN }, uSea: { value: SEA }, uLow: { value: LOW }, uLit: { value: LIT } },
+    uniforms: { uNoise, uMist: MIST, uTime: time, uHaze: { value: HAZE }, uMap: { value: map }, uSun: { value: SUN }, uSea: { value: SEA }, uLow: { value: LOW }, uLit: { value: LIT } },
     vertexShader: 'varying vec3 vWP;void main(){vWP=(modelMatrix*vec4(position,1.)).xyz;gl_Position=projectionMatrix*viewMatrix*vec4(vWP,1.);}',
     fragmentShader: `varying vec3 vWP;uniform float uTime;uniform vec3 uHaze,uSun,uSea,uLow,uLit;uniform sampler2D uMap;
     ${NOISE}${HAZE_GLSL}
@@ -156,7 +173,7 @@ export const skyBakeMaterial = () => new ShaderMaterial({
   depthTest: false,
   vertexShader: 'varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}',
   uniforms: sky,
-  fragmentShader: `varying vec2 vUv;uniform vec3 uSun,uHaze,uLow,uHigh,uLit,uMid,uShade;uniform float uNight;${NOISE}
+  fragmentShader: `varying vec2 vUv;uniform vec3 uSun,uHaze,uLow,uHigh,uLit,uMid,uShade;uniform float uNight;${NOISE_EXACT}
   float puff(vec3 p){float v=0.,a=.55;for(int i=0;i<5;i++){v+=a*(1.-abs(n3(p)*2.-1.));p=p*2.07+5.;a*=.5;}return v;}
   void main(){
     float az=vUv.x*6.28318,el=mix(-.08,1.,vUv.y)*1.5708;vec3 d=vec3(cos(az)*cos(el),sin(el),sin(az)*cos(el));
@@ -200,7 +217,7 @@ export const skyMaterial = (map: Texture) => new ShaderMaterial({
 
 /** Cloud puffs. Each instance knows its cloud's centre, so the whole cloud drifts and shades as one. */
 export const cloudMaterial = () => new ShaderMaterial({
-  uniforms: { ...sky, uTime: time },
+  uniforms: { ...sky, uNoise, uTime: time },
   vertexShader: `attribute vec4 aCloud;varying vec3 vWP,vN;varying float vH;uniform float uTime;${NOISE}
   void main(){
     vec4 p=instanceMatrix*vec4(position,1.);vec3 n=normalize(position);
@@ -222,7 +239,7 @@ export const GLOW = 'gl_FragColor.rgb=mix(gl_FragColor.rgb,vec3(1.,.62,.24)*1.1,
 
 /** Grass and flowers that wrap around the camera, planted on the land by the vertex shader. */
 export const meadowMaterial = (map: Texture) => new ShaderMaterial({
-  side: DoubleSide, uniforms: { ...sky, uTime: time, uMap: { value: map }, uTint: { value: new Color() }, uFocus: { value: new Vector3() } },
+  side: DoubleSide, uniforms: { ...sky, uNoise, uTime: time, uMap: { value: map }, uTint: { value: new Color() }, uFocus: { value: new Vector3() } },
   vertexShader: `attribute vec3 aSeed;varying vec3 vC,vWP;uniform float uTime;uniform sampler2D uMap;uniform vec3 uFocus;${NOISE}
   float H(vec2 q){return texture2D(uMap,q/2000.+.5).r;}
   void main(){
@@ -273,10 +290,12 @@ export const oilMaterial = () => new ShaderMaterial({
     float bristle=n(q*vec2(.09,.55)),dabs=n(q*vec2(.07,.21)+40.);
     vec2 uv=vUv+(R*vec2((dabs-.5)*5.,(bristle-.5)*3.))*uPx.xy*mix(0.,1.,calm);
     vec2 sx=dir*uPx.xy*mix(.8,1.7,calm),sy=vec2(-dir.y,dir.x)*uPx.xy*mix(.8,1.,calm);
+    // Four overlapping 3x3 corners of one 5x5 patch, so the shared samples are read once.
+    vec3 m[4],v[4];for(int k=0;k<4;k++){m[k]=vec3(0.);v[k]=vec3(0.);}
+    for(int i=-2;i<=2;i++)for(int j=-2;j<=2;j++){vec3 c=sqrt(min(texture2D(uMap,uv+sx*float(i)+sy*float(j)).rgb,1.)),d=c*c;
+      if(i<=0&&j<=0){m[0]+=c;v[0]+=d;}if(i>=0&&j<=0){m[1]+=c;v[1]+=d;}if(i<=0&&j>=0){m[2]+=c;v[2]+=d;}if(i>=0&&j>=0){m[3]+=c;v[3]+=d;}}
     vec3 best=vec3(0.);float total=0.;
-    for(int k=0;k<4;k++){vec2 s=vec2(k==0||k==2?-1.:1.,k<2?-1.:1.);vec3 m=vec3(0.),v=vec3(0.);
-      for(int i=0;i<3;i++)for(int j=0;j<3;j++){vec3 c=sqrt(min(texture2D(uMap,uv+sx*s.x*float(i)+sy*s.y*float(j)).rgb,1.));m+=c;v+=c*c;}
-      m/=9.;v=abs(v/9.-m*m);float e=v.r+v.g+v.b,w=1./(1e-4+e*e*4e3+e*.3);best+=m*w;total+=w;}
+    for(int k=0;k<4;k++){vec3 mk=m[k]/9.,vk=abs(v[k]/9.-mk*mk);float e=vk.r+vk.g+vk.b,w=1./(1e-4+e*e*4e3+e*.3);best+=mk*w;total+=w;}
     best/=total;
     float vig=1.-.22*smoothstep(.45,.95,length(vUv-.5)*1.25);
     best=mix(vec3(dot(best,vec3(.3,.59,.11))),best,1.06);

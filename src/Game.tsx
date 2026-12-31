@@ -3,8 +3,9 @@ import { useEffect, useMemo, useRef } from 'react'
 import { Color, HalfFloatType, Mesh, OrthographicCamera, PerspectiveCamera, PlaneGeometry, RepeatWrapping, Scene, SphereGeometry, Vector2, Vector3, WebGLRenderTarget, type DirectionalLight, type Group, type HemisphereLight, type Material } from 'three'
 import { trainSound, wind } from './audio'
 import { readInput } from './input'
-import { clamp, damp, mix, smooth } from './noise'
+import { damp, mix, smooth } from './noise'
 import { MOODS, SUN, blurMaterial, oilMaterial, setMood, skyBakeMaterial, skyMaterial, time, type MoodName } from './paint'
+import { LEVELS, governor } from './quality'
 import { Rider } from './Rider'
 import { solidTop } from './terrain'
 import { buildWorld } from './world'
@@ -22,7 +23,7 @@ quad.frustumCulled = false; flat.add(quad)
 export const flight = { pos: new Vector3(-455, 96, -70), yaw: -2.2, pitch: 0, roll: 0, speed: 24, turn: 0, near: 0 }
 
 export function Game({ mood, playing, facing }: { mood: MoodName; playing: boolean; facing: boolean }) {
-  const { gl, scene, camera } = useThree()
+  const { gl, scene, camera, setDpr } = useThree()
   const world = useMemo(buildWorld, [])
   const rider = useRef<Group>(null), sun = useRef<DirectionalLight>(null), fill = useRef<HemisphereLight>(null)
   const gfx = useMemo(() => {
@@ -32,7 +33,7 @@ export function Game({ mood, playing, facing }: { mood: MoodName; playing: boole
     return { sky, dome, bake: skyBakeMaterial(), a: target(), b: target(), blur: blurMaterial(), oil: oilMaterial() }
   }, [])
   const look = useRef({ pos: new Vector3(), at: new Vector3(), roll: 0, fresh: true, blur: 0, orbit: 2.6, train: new Vector3() })
-  const perf = useRef({ t: 0, n: 0, scale: 0 })
+  const perf = useRef({ frame: 0, held: 0, q: governor(matchMedia('(pointer: coarse)').matches ? 1 : 0) })
 
   const pass = (m: Material, to: WebGLRenderTarget | null) => { quad.material = m; gl.setRenderTarget(to); gl.render(flat, flatCam) }
 
@@ -44,7 +45,15 @@ export function Game({ mood, playing, facing }: { mood: MoodName; playing: boole
     pass(gfx.bake, gfx.sky); gl.setRenderTarget(null)
   }, [mood])
 
-  useFrame((state, raw) => {
+  const sharpen = () => setDpr(Math.min(devicePixelRatio, keepSharp ? 2 : LEVELS[perf.current.q.level].dpr))
+  useEffect(() => { sharpen(); gl.shadowMap.autoUpdate = false }, [])
+
+  useFrame((state, delta) => {
+    const q = perf.current, raw = delta + q.held
+    if (q.q.halve && raw < 1 / 70) { q.held = raw; return }
+    q.held = 0; q.frame++
+    if (!document.hidden && !keepSharp && q.q.frame(raw)) sharpen()
+    const detail = LEVELS[q.q.level]
     const dt = Math.min(raw, 0.05), t = state.clock.elapsedTime + startAt, f = flight, cam = camera as PerspectiveCamera
     time.value = t
     const c = playing ? readInput() : { x: Math.sin(t * 0.13) * 0.22, y: 0, boost: false, slow: false }
@@ -97,22 +106,25 @@ export function Game({ mood, playing, facing }: { mood: MoodName; playing: boole
     cam.position.copy(L.pos); cam.up.set(0, 1, 0); cam.lookAt(L.at); cam.rotateZ(L.roll * (1 - 2 * o))
     cam.fov = mix(tall ? 74 : 60, 50, o) + fast * 15; cam.updateProjectionMatrix(); cam.updateMatrixWorld()
 
-    // Shadows cover the area around her; snapping stops them from shimmering.
+    // Shadows cover the area around her; snapping stops them from shimmering. They are redrawn every few frames.
     const s = sun.current!, snap = 2
-    s.target.position.set(Math.round((p.x + fx * 60) / snap) * snap, Math.round(p.y / 8) * 8 - 20, Math.round((p.z + fz * 60) / snap) * snap)
-    s.position.copy(s.target.position).addScaledVector(SUN, 320); s.target.updateMatrixWorld()
+    if (q.frame % detail.shadowEvery === 0 || q.frame < 5) {
+      s.target.position.set(Math.round((p.x + fx * 60) / snap) * snap, Math.round(p.y / 8) * 8 - 20, Math.round((p.z + fz * 60) / snap) * snap)
+      s.position.copy(s.target.position).addScaledVector(SUN, 320); s.target.updateMatrixWorld()
+      gl.shadowMap.needsUpdate = true
+    }
 
-    world.update(t, p); wind(f.speed, t)
+    const above = p.y - solidTop(p.x, p.z)
+    world.update(t, p, detail, above); wind(f.speed, t)
     const engine = world.train.head, gone = engine.distanceTo(p); trainSound(gone, engine.distanceTo(L.train) / dt, t); L.train.copy(engine)
     if (ride) { p.set(engine.x + 9, engine.y + 7, engine.z + 26); f.yaw = 0.25; L.fresh = true }
 
     // Paint the frame: scene, then speed blur, then oil brush.
     const size = gl.getDrawingBufferSize(new Vector2())
     // The scene may be drawn smaller, but the brush pass always runs at full size, so edges stay smooth.
-    const q = perf.current; if (!q.scale) q.scale = Math.min(1, 1.5 / gl.getPixelRatio())
-    const w = Math.round(size.x * q.scale), h = Math.round(size.y * q.scale)
+    const w = Math.round(size.x * detail.scale), h = Math.round(size.y * detail.scale)
     if (gfx.a.width !== w || gfx.a.height !== h) { gfx.a.setSize(w, h); gfx.b.setSize(w, h) }
-    const close = 1 - smooth(4, 70, p.y - solidTop(p.x, p.z))
+    const close = 1 - smooth(4, 70, above)
     L.blur = damp(L.blur, (1 - o) * fast * (0.06 + 0.12 * close), 5, dt)
     const sc = new Vector3().copy(p).project(cam)
     gfx.blur.uniforms.uMap.value = gfx.a.texture; gfx.blur.uniforms.uAmount.value = L.blur; gfx.blur.uniforms.uCentre.value.set(sc.x / 2 + 0.5, sc.y / 2 + 0.5, cam.aspect)
@@ -120,13 +132,6 @@ export function Game({ mood, playing, facing }: { mood: MoodName; playing: boole
     const brush = Math.max(1, Math.min(size.x, size.y) / 560); gfx.oil.uniforms.uPx.value.set(brush / size.x, brush / size.y, 0); gfx.oil.uniforms.uKeep.value.set(sc.x / 2 + 0.5, sc.y / 2 + 0.52, 1 + 1.4 * o)
     gl.setRenderTarget(gfx.a); gl.render(scene, cam)
     pass(gfx.blur, gfx.b); pass(gfx.oil, null)
-
-    // Trade scene detail for smoothness on slower phones.
-    q.t += raw; q.n++
-    if (q.t > 1.5) {
-      const fps = q.n / q.t; q.t = q.n = 0
-      if (fps < 40 && !keepSharp && !document.hidden) q.scale = clamp(q.scale * 0.85, 0.4, 1)
-    }
   }, 1)
 
   return (
