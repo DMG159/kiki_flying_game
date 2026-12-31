@@ -30,7 +30,7 @@ export function Game({ mood, playing, facing }: { mood: MoodName; playing: boole
     const sky = new WebGLRenderTarget(2048, 1024, { type: HalfFloatType, depthBuffer: false }); sky.texture.wrapS = RepeatWrapping
     const dome = new Mesh(new SphereGeometry(10, 48, 32), skyMaterial(sky.texture)); dome.frustumCulled = false; dome.renderOrder = 10
     const target = () => new WebGLRenderTarget(4, 4, { type: HalfFloatType })
-    return { sky, dome, bake: skyBakeMaterial(), a: target(), b: target(), blur: blurMaterial(), oil: oilMaterial() }
+    return { sky, dome, bake: skyBakeMaterial(), a: target(), b: new WebGLRenderTarget(4, 4, { depthBuffer: false }), blur: blurMaterial(), oil: oilMaterial() }
   }, [])
   const look = useRef({ pos: new Vector3(), at: new Vector3(), roll: 0, fresh: true, blur: 0, orbit: 2.6, train: new Vector3() })
   const perf = useRef({ frame: 0, held: 0, q: governor(matchMedia('(pointer: coarse)').matches ? 1 : 0) })

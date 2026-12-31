@@ -262,14 +262,14 @@ export const meadowMaterial = (map: Texture) => new ShaderMaterial({
 })
 
 const SCREEN = 'varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}'
-/** Speed blur: smears outward from the rider, who stays sharp. */
+/** Speed blur: smears outward from the rider, who stays sharp. Writes square roots, so that 8 bits are enough for the brush pass. */
 export const blurMaterial = () => new ShaderMaterial({
   depthTest: false, uniforms: { uMap: { value: null }, uCentre: { value: new Vector3(0.5, 0.45, 1) }, uAmount: { value: 0 } },
   vertexShader: SCREEN,
   fragmentShader: `varying vec2 vUv;uniform sampler2D uMap;uniform vec3 uCentre;uniform float uAmount;
   void main(){vec2 d=vUv-uCentre.xy;float r=length(d*vec2(uCentre.z,1.));float a=uAmount*smoothstep(.16,.62,r);
     vec3 c=vec3(0.);float j=fract(sin(dot(vUv,vec2(12.9,78.2)))*43758.5);
-    for(int i=0;i<9;i++)c+=texture2D(uMap,vUv-d*a*(float(i)+j)/9.).rgb;gl_FragColor=vec4(c/9.,1.);}`,
+    for(int i=0;i<9;i++)c+=texture2D(uMap,vUv-d*a*(float(i)+j)/9.).rgb;gl_FragColor=vec4(sqrt(min(c/9.,1.)),1.);}`,
 })
 /**
  * Oil paint. Sampling is first pushed along a slow flow field, which drags colour into strokes.
@@ -292,7 +292,7 @@ export const oilMaterial = () => new ShaderMaterial({
     vec2 sx=dir*uPx.xy*mix(.8,1.7,calm),sy=vec2(-dir.y,dir.x)*uPx.xy*mix(.8,1.,calm);
     // Four overlapping 3x3 corners of one 5x5 patch, so the shared samples are read once.
     vec3 m[4],v[4];for(int k=0;k<4;k++){m[k]=vec3(0.);v[k]=vec3(0.);}
-    for(int i=-2;i<=2;i++)for(int j=-2;j<=2;j++){vec3 c=sqrt(min(texture2D(uMap,uv+sx*float(i)+sy*float(j)).rgb,1.)),d=c*c;
+    for(int i=-2;i<=2;i++)for(int j=-2;j<=2;j++){vec3 c=texture2D(uMap,uv+sx*float(i)+sy*float(j)).rgb,d=c*c;
       if(i<=0&&j<=0){m[0]+=c;v[0]+=d;}if(i>=0&&j<=0){m[1]+=c;v[1]+=d;}if(i<=0&&j>=0){m[2]+=c;v[2]+=d;}if(i>=0&&j>=0){m[3]+=c;v[3]+=d;}}
     vec3 best=vec3(0.);float total=0.;
     for(int k=0;k<4;k++){vec3 mk=m[k]/9.,vk=abs(v[k]/9.-mk*mk);float e=vk.r+vk.g+vk.b,w=1./(1e-4+e*e*4e3+e*.3);best+=mk*w;total+=w;}
