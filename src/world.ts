@@ -1,13 +1,11 @@
 import { BufferAttribute, BufferGeometry, Color, DoubleSide, Group, IcosahedronGeometry, InstancedBufferAttribute, InstancedBufferGeometry, InstancedMesh, Matrix4, Mesh, Object3D, PlaneGeometry, Points, Quaternion, SphereGeometry, Vector3, type Material } from 'three'
 import { Builder } from './builder'
+import { houseBuilder, type Style } from './houses'
 import { fbm, noise, rng } from './noise'
-import { BAY, HALF, LIGHTHOUSE, height, heightTexture, stamp, terrainGeometry, townWeight } from './terrain'
+import { buildRailway, buildTrain } from './railway'
+import { BAY, HALF, LIGHTHOUSE, VIADUCT, height, heightTexture, stamp, terrainGeometry, townWeight } from './terrain'
 import { GLOW, ROOF_CODE, TERRAIN_CODE, cloudMaterial, lightsMaterial, meadowMaterial, paint, waterMaterial } from './paint'
 
-const WALLS = ['#f6ead2', '#f0d9b0', '#eec79b', '#e9b79c', '#f7f1e4', '#dfe0cf', '#cfdadd', '#e8cf8f', '#d99f80']
-const ROOFS = ['#b85a41', '#a44f3b', '#c27050', '#96493a', '#b8704f', '#5d7480']
-const SHUTTERS = ['#3f7a78', '#4a6d95', '#7d8f4c', '#8e4b3a', '#d8c9a6', '#39576b']
-export const VIADUCT = { x0: -330, x1: 40, z: -178, y: 74 }
 
 /** Builds the island and returns it with a function that animates its moving parts. */
 export function buildWorld() {
@@ -17,73 +15,50 @@ export function buildWorld() {
   const taken: [number, number, number][] = []
   const free = (x: number, z: number, r: number) => taken.every(([a, b, c]) => (a - x) ** 2 + (b - z) ** 2 > (c + r) ** 2)
 
-  const windows = (w: number, d: number, floors: number, sh: string, shop: boolean) => {
-    for (const [side, len, off] of [[1, w, d / 2], [-1, w, d / 2], [2, d, w / 2], [-2, d, w / 2]] as const) {
-      const n = Math.max(1, Math.floor(len / 3))
-      for (let f = 0; f < floors; f++) for (let i = 0; i < n; i++) {
-        if (rand() < 0.08) continue
-        const u = ((i + 0.5) / n - 0.5) * len * 0.92, y = f * 3.1 + 1.1, o = off + 0.07
-        // Maps wall coordinates to the front, back, right and left faces.
-        const q = (b: Builder, a: number, c: number, y0: number, y1: number, e: number, color: string) => {
-          const p = (s: number, yy: number) => side === 1 ? [s, yy, o + e] : side === -1 ? [-s, yy, -o - e] : side === 2 ? [o + e, yy, -s] : [-o - e, yy, s]
-          b.quad(p(a, y0), p(c, y0), p(c, y1), p(a, y1), color)
-        }
-        if (f === 0 && side === 1 && shop) { q(panes, u - 1.05, u + 1.05, 0.5, 2.5, 0.05, '#3d6482'); continue }
-        q(walls, u - 0.68, u + 0.68, y - 0.14, y + 1.74, 0, '#fbf5e6')
-        q(panes, u - 0.5, u + 0.5, y, y + 1.6, 0.06, rand() < 0.6 ? '#40627e' : '#2f4a64')
-        q(walls, u - 1.14, u - 0.6, y - 0.05, y + 1.65, 0.1, sh); q(walls, u + 0.6, u + 1.14, y - 0.05, y + 1.65, 0.1, sh)
-        if (f > 0 && rand() < 0.22) q(walls, u - 0.7, u + 0.7, y - 0.5, y - 0.08, 0.3, pick(['#d8503f', '#e58aa0', '#7da04a']))
-      }
-    }
+  const house = houseBuilder(walls, roofs, panes, rand, taken)
+
+  // The railway comes first, because it shapes the land that everything else stands on.
+  const rail = buildRailway(walls, panes, taken)
+  house('hip', rail.station.x, rail.station.z, rail.station.yaw, 15, 7, 1)
+
+  // Landmarks: a chapel on the west side and an observatory on the east.
+  const spot = (a: number, rho: number) => [BAY.x + Math.sin(a) * rho, BAY.z - Math.cos(a) * rho] as const
+  {
+    const [x, z] = spot(-0.72, 366), y = height(x, z) + 0.2; for (const b of [walls, roofs, panes]) b.at(x, y, z, 0.72)
+    walls.box(0, -7, -3, 10, 15.5, 20, '#e6dcc6'); for (const s of [-1, 1]) { roofs.quad([s * 5.6, 8, 7.4], [s * 5.6, 8, -13.6], [0, 14.6, -13.6], [0, 14.6, 7.4], '#5d7480'); walls.tri([-5, 8.5, s * 10 - 3], [5, 8.5, s * 10 - 3], [0, 14.4, s * 10 - 3], '#e6dcc6'); for (let k = 0; k < 4; k++) { const Z = -10 + k * 4.6; walls.box(s * 5.2, -7, Z + 2.3, 1, 13, 0.9, '#cdbf9f'); panes.quad([s * 5.08, 2, Z - 0.6], [s * 5.08, 2, Z + 0.6], [s * 5.08, 6.4, Z + 0.6], [s * 5.08, 6.4, Z - 0.6], ['#4f7ea0', '#a86a8c', '#c79a4a'][k % 3]) } }
+    walls.box(0, -7, 9, 6.4, 31, 6.4, '#efe5cf'); for (const h of [9, 17, 23.6]) walls.box(0, h, 9, 7, 0.5, 7, '#cdbf9f'); roofs.tube(0, 24, 9, 4.7, 0, 20, '#5f8f7d', 8); walls.box(0, 43.5, 9, 0.2, 2.6, 0.2, '#e8b84a')
+    for (const h of [11, 19]) panes.quad([-0.8, h, 12.26], [0.8, h, 12.26], [0.8, h + 3.4, 12.26], [-0.8, h + 3.4, 12.26], '#40627e'); walls.quad([-1.3, 0, 12.3], [1.3, 0, 12.3], [1.3, 3.8, 12.3], [-1.3, 3.8, 12.3], '#6b4a35')
+    stamp(x, z, 6, y + 13); stamp(x + Math.sin(0.72) * 9, z + Math.cos(0.72) * 9, 4, y + 34); taken.push([x, z, 17])
   }
-  const house = (x: number, z: number, yaw: number, w: number, d: number, floors: number) => {
-    const y = Math.min(height(x + w / 3, z), height(x - w / 3, z), height(x, z + d / 3), height(x, z - d / 3))
-    const base = Math.max(height(x, z), y) + 0.15, H = floors * 3.1 + 0.5, wall = pick(WALLS), roof = pick(ROOFS)
-    const rise = d * (0.36 + rand() * 0.16), hw = w / 2, e = 0.55, hd = d / 2 + e
-    walls.at(x, base, z, yaw); roofs.at(x, base, z, yaw); panes.at(x, base, z, yaw)
-    walls.box(0, -7, 0, w, H + 7, d, wall)
-    walls.box(0, -7, 0, w + 0.3, 7.6, d + 0.3, '#b9a88c')
-    walls.tri([hw, H, d / 2], [hw, H, -d / 2], [hw, H + rise, 0], wall)
-    walls.tri([-hw, H, -d / 2], [-hw, H, d / 2], [-hw, H + rise, 0], wall)
-    const W = hw + 0.45, lo = H - (e * rise) / (d / 2), top = H + rise + 0.12
-    roofs.quad([-W, lo, hd], [W, lo, hd], [W, top, 0], [-W, top, 0], roof)
-    roofs.quad([W, lo, -hd], [-W, lo, -hd], [-W, top, 0], [W, top, 0], roof)
-    roofs.quad([W, lo - 0.25, hd], [-W, lo - 0.25, hd], [-W, lo - 0.25, -hd], [W, lo - 0.25, -hd], '#7d5140')
-    roofs.quad([-W, lo - 0.25, hd], [W, lo - 0.25, hd], [W, lo, hd], [-W, lo, hd], '#e7d4b4')
-    roofs.quad([W, lo - 0.25, -hd], [-W, lo - 0.25, -hd], [-W, lo, -hd], [W, lo, -hd], '#e7d4b4')
-    const cx = (rand() - 0.5) * w * 0.6
-    walls.box(cx, H + rise * 0.4, -d * 0.2, 0.9, rise * 0.6 + 1.5, 0.9, '#c79a7a'); roofs.box(cx, H + rise + 1.5, -d * 0.2, 1.2, 0.3, 1.2, '#a8432f')
-    const shop = rand() < 0.35, sh = pick(SHUTTERS)
-    windows(w, d, floors, sh, shop)
-    if (shop) { const a = pick(['#d7543f', '#3f7f86', '#e0a63c', '#f3ead6']); for (let i = 0; i < 6; i++) { const u = (i / 6 - 0.5) * w * 0.9, v = u + (w * 0.9) / 6; roofs.quad([u, 2.7, d / 2 + 1.7], [v, 2.7, d / 2 + 1.7], [v, 3.4, d / 2 + 0.1], [u, 3.4, d / 2 + 0.1], i % 2 ? '#f8f0de' : a) } }
-    else walls.quad([-0.6, 0, d / 2 + 0.2], [0.6, 0, d / 2 + 0.2], [0.6, 2.3, d / 2 + 0.2], [-0.6, 2.3, d / 2 + 0.2], sh)
-    // Dormers, balconies, climbing green and roof pots, so that no two houses match.
-    const slopeY = (z0: number) => H + rise * (1 - z0 / (d / 2))
-    if (rand() < 0.55) for (const u of w > 10 ? [-w * 0.24, w * 0.24] : [0]) {
-      const zf = d * 0.36, y0 = slopeY(zf) - 0.1
-      walls.box(u, y0 - 0.6, zf - 1.1, 1.7, 2.1, 2.2, wall); panes.quad([u - 0.45, y0, zf + 0.06], [u + 0.45, y0, zf + 0.06], [u + 0.45, y0 + 1.2, zf + 0.06], [u - 0.45, y0 + 1.2, zf + 0.06], '#40627e')
-      for (const s of [-1, 1]) roofs.quad([u, y0 + 2.4, zf + 0.35], [u + s * 1.2, y0 + 1.35, zf + 0.35], [u + s * 1.2, y0 + 1.35, zf - 2.3], [u, y0 + 2.4, zf - 2.3], roof)
-      walls.tri([u - 0.85, y0 + 1.5, zf], [u + 0.85, y0 + 1.5, zf], [u, y0 + 2.3, zf], wall)
-    }
-    if (floors > 1 && rand() < 0.5) { const f = 1 + Math.floor(rand() * (floors - 1)), u = (rand() - 0.5) * w * 0.4, by = f * 3.1 + 0.6; walls.box(u, by, d / 2 + 0.55, 3.4, 0.16, 1.1, '#d8c6a2'); for (let k = -3; k <= 3; k++) walls.box(u + k * 0.55, by + 0.16, d / 2 + 1.05, 0.07, 0.9, 0.07, '#3f4d50'); walls.box(u, by + 1.02, d / 2 + 1.05, 3.4, 0.08, 0.1, '#3f4d50'); for (const k of [-1.1, 0, 1.1]) walls.blob(u + k, by + 0.6, d / 2 + 0.85, 0.42, pick(['#e0604c', '#8fae4a', '#e79ab0']), '#4d7434') }
-    if (rand() < 0.32) { const s = rand() < 0.5 ? -1 : 1; for (let k = 0; k < 11; k++) { const v = rand() ** 1.6 * H * 0.85; walls.blob(s * (w / 2 - 0.4 - rand() * (1 - v / H) * w * 0.45), v, d / 2 + 0.12, 0.55 + rand() * 0.5, '#7f9f3f', '#3a632b', 0.9) } }
-    if (rand() < 0.4) { const ww = w * 0.45, wx = (rand() < 0.5 ? -1 : 1) * w * 0.26, wh = H * (0.45 + rand() * 0.25), z0 = d / 2 + 1.6; walls.box(wx, -7, z0 - 0.8, ww, wh + 7, 3.4, pick(WALLS)); roofs.quad([wx - ww / 2 - 0.3, wh - 0.1, z0 + 1.3], [wx + ww / 2 + 0.3, wh - 0.1, z0 + 1.3], [wx + ww / 2 + 0.3, wh + 1.5, d / 2], [wx - ww / 2 - 0.3, wh + 1.5, d / 2], pick(ROOFS)); panes.quad([wx - 0.6, 0.8, z0 + 0.96], [wx + 0.6, 0.8, z0 + 0.96], [wx + 0.6, 2.4, z0 + 0.96], [wx - 0.6, 2.4, z0 + 0.96], '#40627e') }
-    const r = Math.min(w, d) / 2
-    for (const u of [-1, 0, 1]) stamp(x + Math.cos(yaw) * u * (w / 2 - r), z - Math.sin(yaw) * u * (w / 2 - r), r, base + H + rise * 0.75)
-    taken.push([x, z, Math.max(w, d) * 0.62])
+  {
+    const [x, z] = spot(0.78, 395), y = height(x, z) + 0.2; for (const b of [walls, roofs, panes]) b.at(x, y, z, -0.78)
+    walls.tube(0, -7, 0, 9.5, 9.5, 13, '#f0e2c4', 24); walls.tube(0, 6, 0, 10.1, 10.1, 0.7, '#fbf5e6', 24); walls.tube(0, 6.7, 0, 7.2, 7.2, 5.5, '#f0e2c4', 24)
+    for (let k = 0; k < 6; k++) { const a = (k / 12) * Math.PI, b = ((k + 1) / 12) * Math.PI; roofs.tube(0, 12.2 + Math.sin(a) * 7.6, 0, Math.cos(a) * 7.6, Math.cos(b) * 7.6, (Math.sin(b) - Math.sin(a)) * 7.6, k % 2 ? '#5f8f7d' : '#6d9e8a', 24) }
+    for (let k = 0; k < 12; k++) { const a = (k / 12) * Math.PI * 2, p = (u: number, h: number, r: number) => [Math.sin(a) * r + Math.cos(a) * u, h, Math.cos(a) * r - Math.sin(a) * u]; panes.quad(p(-0.8, 1, 9.62), p(0.8, 1, 9.62), p(0.8, 4.4, 9.62), p(-0.8, 4.4, 9.62), '#40627e'); panes.quad(p(-0.5, 8, 7.3), p(0.5, 8, 7.3), p(0.5, 10.6, 7.3), p(-0.5, 10.6, 7.3), k % 2 ? '#40627e' : '#2f4a64') }
+    walls.box(0, 15.5, 6, 1.5, 1.5, 8, '#c08f3e'); stamp(x, z, 9, y + 9); stamp(x, z, 6, y + 18); taken.push([x, z, 14])
   }
 
-  // Town houses stand along the rings and look toward the bay.
-  taken.push([0, 78, 25])
+  // Town houses stand along the rings and look toward the bay. Each quarter has its own favourite styles.
+  const quarter = (a: number, ring: number): Style => {
+    const r = rand()
+    if (ring > 5 && r < 0.4) return r < 0.22 ? 'hip' : 'cottage'
+    if (a < -0.35) return r < 0.5 ? 'timber' : r < 0.7 ? 'stepped' : r < 0.85 ? 'gable' : 'turret'
+    if (a > 0.5) return r < 0.42 ? 'terrace' : r < 0.65 ? 'hip' : r < 0.85 ? 'gable' : 'turret'
+    return r < 0.3 ? 'mansard' : r < 0.6 ? 'stepped' : r < 0.78 ? 'gable' : r < 0.9 ? 'turret' : 'timber'
+  }
+  taken.push([0, 78, 25]); const landmarks = taken.slice()
   for (let ring = 0; ring < 9; ring++) {
     const rho = 236 + 14.5 + ring * 29 - 1
     for (let th = -1.4; th < 1.4;) {
-      const w = 8 + rand() * 5.5, step = (w + 0.5 + rand() ** 3 * 9) / rho, a = th + w / 2 / rho
+      const style = quarter(th, ring), slim = style === 'stepped' || style === 'timber'
+      const w = style === 'mansard' ? 11 + rand() * 4 : slim ? 6.4 + rand() * 2.2 : 8 + rand() * 4.5, step = (w + 0.5 + rand() ** 3 * 9) / rho, a = th + w / 2 / rho
       th += step
       const ave = Math.abs((((a / 0.35 + 0.5) % 1) + 1) % 1 - 0.5) * 0.35 * rho
       const x = BAY.x + Math.sin(a) * rho, z = BAY.z - Math.cos(a) * rho
       if (ave < 4.4 + w / 2 || Math.hypot(x, z - 78) < 31 || rand() < 0.04 + ring * 0.035 + Math.abs(a) * 0.08) continue
-      house(x, z, -a + (rand() - 0.5) * 0.16, w, 8.5 + rand() * 3.5, Math.max(1, Math.round(4.4 - ring * 0.32 - Math.abs(a) * 0.6 + (rand() - 0.35) * 2.6)))
+      if (landmarks.some(([X, Z, R]) => Math.hypot(X - x, Z - z) < R + w * 0.5)) continue
+      const tall = 4.4 - ring * 0.32 - Math.abs(a) * 0.6 + (rand() - 0.35) * 2.6 + (style === 'stepped' || style === 'mansard' ? 0.8 : style === 'terrace' || style === 'hip' ? -0.9 : 0)
+      house(style, x, z, -a + (rand() - 0.5) * 0.16, w, slim ? 10 + rand() * 2 : 8.5 + rand() * 3, Math.max(1, Math.round(tall)))
     }
   }
   // Clock tower on the square.
@@ -127,9 +102,9 @@ export function buildWorld() {
     const { x, z } = LIGHTHOUSE, y = height(x, z); walls.at(x, y, z); roofs.at(x, y, z); panes.at(x, y, z)
     for (let i = 0; i < 5; i++) walls.tube(0, i * 6 - (i ? 0 : 3), 0, 5 - i * 0.5, 4.5 - i * 0.5, i ? 6 : 9, i % 2 ? '#d2553f' : '#f7efdf', 18)
     walls.tube(0, 30, 0, 3.6, 3.6, 0.7, '#5b4a44', 18); panes.tube(0, 30.7, 0, 1.9, 1.9, 3, '#ffe9a8', 12); roofs.tube(0, 33.7, 0, 2.7, 0, 2.8, '#c04b36', 14)
-    stamp(x, z, 5, y + 34); taken.push([x, z, 12]); house(x - 17, z - 4, 0.4, 10, 8, 1)
+    stamp(x, z, 5, y + 34); taken.push([x, z, 12]); house('cottage', x - 17, z - 4, 0.4, 10, 8, 1)
   }
-  // Stone viaduct, with arches wide enough to fly through, and its little train.
+  // Stone viaduct, with arches wide enough to fly through.
   const V = VIADUCT
   walls.at(0, 0, 0)
   const span = 37
@@ -162,7 +137,7 @@ export function buildWorld() {
   while (mills.length < 5 && guard++ < 4000) {
     const x = (rand() - 0.5) * 1100, z = (rand() - 0.7) * 800, y = height(x, z)
     const slope = Math.abs(height(x + 6, z) - y) + Math.abs(height(x, z + 6) - y)
-    if (townWeight(x, z) > 0.02 || y < 24 || y > 95 || slope > 1.7 || !free(x, z, 60) || Math.abs(z - V.z) < 30) continue
+    if (townWeight(x, z) > 0.02 || y < 24 || y > 95 || slope > 1.7 || !free(x, z, 60)) continue
     const yaw = rand() * 6.3
     walls.at(x, y, z, yaw); roofs.at(x, y, z, yaw); panes.at(x, y, z, yaw)
     walls.tube(0, -3, 0, 4.6, 3.3, 15, '#efe3c8', 12); roofs.tube(0, 12, 0, 4, 0, 4.4, '#a8432f', 12)
@@ -172,8 +147,8 @@ export function buildWorld() {
   }
   for (let i = 0, n = 0; i < 2500 && n < 46; i++) {
     const x = (rand() - 0.5) * 1200, z = (rand() - 0.5) * 1200, y = height(x, z)
-    if (townWeight(x, z) > 0.05 || y < 7 || y > 85 || Math.abs(height(x + 7, z) - y) + Math.abs(height(x, z + 7) - y) > 2.6 || !free(x, z, 24) || Math.abs(z - V.z) < 22) continue
-    n++; const yaw = rand() * 6.3; house(x, z, yaw, 9 + rand() * 3, 8, 1 + Math.floor(rand() * 2))
+    if (townWeight(x, z) > 0.05 || y < 7 || y > 85 || Math.abs(height(x + 7, z) - y) + Math.abs(height(x, z + 7) - y) > 2.6 || !free(x, z, 18)) continue
+    n++; const yaw = rand() * 6.3; house(pick<Style>(['cottage', 'cottage', 'barn', 'hip', 'gable', 'timber']), x, z, yaw, 8 + rand() * 3, 8, 1 + Math.floor(rand() * 2))
     for (let k = 0; k < 5; k++) { const a = rand() * 6.3, X = x + Math.cos(a) * 14, Z = z + Math.sin(a) * 14; walls.at(X, height(X, Z), Z, a); walls.tube(0, 0, 0, 1.2, 1.2, 1.7, '#dcb65c', 9) }
   }
 
@@ -199,7 +174,7 @@ export function buildWorld() {
     if (y < 5 || y > 140) continue
     const t = townWeight(x, z), wood = fbm(x * 0.008 + 30, z * 0.008 + 30, 3)
     if (t > 0.1 ? rand() > 0.34 : wood < 0.52 && rand() > 0.045) continue
-    if (Math.abs(height(x + 4, z) - y) + Math.abs(height(x, z + 4) - y) > 6 || !free(x, z, 1.5) || (Math.abs(z - V.z) < 9 && x > V.x0 - 30 && x < V.x1 + 30)) continue
+    if (Math.abs(height(x + 4, z) - y) + Math.abs(height(x, z + 4) - y) > 6 || !free(x, z, 1.5)) continue
     const pine = t < 0.1 && noise(x * 0.004 + 9, z * 0.004) * 60 + y > 74
     const k = pine ? 1 : rand() < (t > 0.1 ? 0.4 : 0.07) ? 2 : 0, s = (t > 0.1 ? 0.6 : 0.9) + rand() * 0.6
     spots[k].push(new Matrix4().compose(new Vector3(x, y, z), new Quaternion().setFromAxisAngle(up, rand() * 6.3), new Vector3(s, s * (0.9 + rand() * 0.3), s)))
@@ -225,13 +200,7 @@ export function buildWorld() {
   const fleet = new InstancedMesh(boat.build(), paint({ vertexColors: true, side: DoubleSide }), boats.length)
   fleet.castShadow = true; fleet.frustumCulled = false; root.add(fleet)
 
-  // Train.
-  const tb = new Builder(), tw = new Builder()
-  for (let i = 0; i < 4; i++) {
-    const x = -i * 11.5; tb.box(x, 0.8, 0, 10.6, 3.2, 3, i ? '#b5483a' : '#2f5a57'); tb.box(x, 4, 0, 10.9, 0.5, 3.3, '#e9dcc0')
-    for (let k = -4; k <= 4; k += 2) for (const s of [-1, 1]) { const a = [x + k - 0.6, 2, s * 1.56], b = [x + k + 0.6, 2, s * 1.56], c = [x + k + 0.6, 3.4, s * 1.56], d = [x + k - 0.6, 3.4, s * 1.56]; s > 0 ? tw.quad(a, b, c, d, '#40627e') : tw.quad(b, a, d, c, '#40627e') }
-  }
-  const train = new Group(); train.add(new Mesh(tb.build(), wallMat), new Mesh(tw.build(), paint({ vertexColors: true, glow: GLOW }))); root.add(train)
+  const train = buildTrain(rail, wallMat, paint({ vertexColors: true, glow: GLOW })); root.add(train.root)
 
   // Hot-air balloons.
   const balloons = [[-210, 175, 210, '#d9573f'], [260, 150, -40, '#e3a93f'], [60, 210, -260, '#4d8a90'], [-420, 190, -60, '#c66b86']].map(([x, y, z, c]) => {
@@ -297,8 +266,7 @@ export function buildWorld() {
     sea.position.set(focus.x, 0, focus.z)
     mills.forEach((m, i) => (m.rotation.z = t * 0.5 + i))
     balloons.forEach((b, i) => (b.position.y = b.userData.y + Math.sin(t * 0.25 + i * 2) * 7))
-    const span2 = V.x1 - V.x0 + 40, u = (t * 17) % (span2 + 240)
-    train.position.set(V.x0 - 20 + Math.min(u, span2 + 40), V.y + 1.4, V.z); train.visible = u < span2 + 10 && u > 25
+    train.update(t)
     boats.forEach((b, i) => {
       const r = 40, w = (b.go * t) / r + i
       o.position.set(b.x + (b.go ? Math.cos(w) * r : 0), Math.sin(t * 0.9 + i) * 0.25, b.z + (b.go ? Math.sin(w) * r : 0))
@@ -311,5 +279,5 @@ export function buildWorld() {
     })
     flock.instanceMatrix.needsUpdate = true
   }
-  return { root, update, tint: (c: Color) => (meadow.material as ReturnType<typeof meadowMaterial>).uniforms.uTint.value.copy(c), edge: HALF }
+  return { root, update, train, tint: (c: Color) => (meadow.material as ReturnType<typeof meadowMaterial>).uniforms.uTint.value.copy(c), edge: HALF }
 }

@@ -17,7 +17,16 @@ export function townWeight(x: number, z: number) {
   return (1 - smooth(470, 600, rho)) * (1 - smooth(1.4, 1.75, th))
 }
 
-export function height(x: number, z: number) {
+/** The old stone viaduct, on the railway's south side. */
+export const VIADUCT = { x0: -330, x1: 40, z: -178, y: 74 }
+
+/** Set by the railway, which cuts and fills the land along its track. */
+let bed: ((x: number, z: number, h: number) => number) | null = null
+export const setBed = (f: typeof bed) => { bed = f }
+export function height(x: number, z: number) { const h = wild(x, z); return bed ? bed(x, z, h) : h }
+
+/** The land before the railway came. */
+export function wild(x: number, z: number) {
   const r = Math.hypot(x, z), ang = Math.atan2(z, x)
   const R = 650 + 150 * (fbm(Math.cos(ang) * 1.6 + 5, Math.sin(ang) * 1.6 + 5) - 0.5) + 60 * (fbm(x * 0.012, z * 0.012, 2) - 0.5)
   // The north and west coasts break off in high cliffs; the rest slopes to beaches.

@@ -1,7 +1,7 @@
 import { useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useMemo, useRef } from 'react'
 import { Color, HalfFloatType, Mesh, OrthographicCamera, PerspectiveCamera, PlaneGeometry, RepeatWrapping, Scene, SphereGeometry, Vector2, Vector3, WebGLRenderTarget, type DirectionalLight, type Group, type HemisphereLight, type Material } from 'three'
-import { wind } from './audio'
+import { trainSound, wind } from './audio'
 import { readInput } from './input'
 import { clamp, damp, mix, smooth } from './noise'
 import { MOODS, SUN, blurMaterial, oilMaterial, setMood, skyBakeMaterial, skyMaterial, time, type MoodName } from './paint'
@@ -11,6 +11,10 @@ import { buildWorld } from './world'
 
 // `?hold=1` keeps full sharpness, for screenshots on slow machines.
 const keepSharp = new URLSearchParams(location.search).has('hold')
+// `?time=60` moves the world's clock on, to catch the train at a chosen place.
+const startAt = Number(new URLSearchParams(location.search).get('time')) || 0
+// `?ride=1` keeps her beside the engine, also for checking.
+const ride = new URLSearchParams(location.search).has('ride')
 const quad = new Mesh(new PlaneGeometry(2, 2)), flat = new Scene(), flatCam = new OrthographicCamera(-1, 1, 1, -1, 0, 1)
 quad.frustumCulled = false; flat.add(quad)
 
@@ -27,7 +31,7 @@ export function Game({ mood, playing, facing }: { mood: MoodName; playing: boole
     const target = () => new WebGLRenderTarget(4, 4, { type: HalfFloatType })
     return { sky, dome, bake: skyBakeMaterial(), a: target(), b: target(), blur: blurMaterial(), oil: oilMaterial() }
   }, [])
-  const look = useRef({ pos: new Vector3(), at: new Vector3(), roll: 0, fresh: true, blur: 0, orbit: 2.6 })
+  const look = useRef({ pos: new Vector3(), at: new Vector3(), roll: 0, fresh: true, blur: 0, orbit: 2.6, train: new Vector3() })
   const perf = useRef({ t: 0, n: 0, scale: 0 })
 
   const pass = (m: Material, to: WebGLRenderTarget | null) => { quad.material = m; gl.setRenderTarget(to); gl.render(flat, flatCam) }
@@ -41,7 +45,7 @@ export function Game({ mood, playing, facing }: { mood: MoodName; playing: boole
   }, [mood])
 
   useFrame((state, raw) => {
-    const dt = Math.min(raw, 0.05), t = state.clock.elapsedTime, f = flight, cam = camera as PerspectiveCamera
+    const dt = Math.min(raw, 0.05), t = state.clock.elapsedTime + startAt, f = flight, cam = camera as PerspectiveCamera
     time.value = t
     const c = playing ? readInput() : { x: Math.sin(t * 0.13) * 0.22, y: 0, boost: false, slow: false }
 
@@ -99,6 +103,8 @@ export function Game({ mood, playing, facing }: { mood: MoodName; playing: boole
     s.position.copy(s.target.position).addScaledVector(SUN, 320); s.target.updateMatrixWorld()
 
     world.update(t, p); wind(f.speed, t)
+    const engine = world.train.head, gone = engine.distanceTo(p); trainSound(gone, engine.distanceTo(L.train) / dt, t); L.train.copy(engine)
+    if (ride) { p.set(engine.x + 9, engine.y + 7, engine.z + 26); f.yaw = 0.25; L.fresh = true }
 
     // Paint the frame: scene, then speed blur, then oil brush.
     const size = gl.getDrawingBufferSize(new Vector2())
