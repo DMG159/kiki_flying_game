@@ -1,0 +1,75 @@
+import { DataTexture, DataUtils, HalfFloatType, LinearFilter, PlaneGeometry, RedFormat } from 'three'
+import { fbm, mix, smooth } from './noise'
+
+/** The land spans -HALF..HALF on x and z. The sea is at y = 0, and north is -z. */
+export const HALF = 1000
+/** The town curls around this bay in rings, like the seats of a theatre. */
+export const BAY = { x: 0, z: 400, r: 232 }
+export const LIGHTHOUSE = { x: 292, z: 530 }
+
+const bump = (x: number, z: number, cx: number, cz: number, rx: number, rz = rx) =>
+  Math.exp(-(((x - cx) / rx) ** 2) - ((z - cz) / rz) ** 2)
+
+/** 1 inside the town, fading to 0 in the countryside. */
+export function townWeight(x: number, z: number) {
+  const dx = x - BAY.x, dz = z - BAY.z
+  const rho = Math.hypot(dx, dz), th = Math.abs(Math.atan2(dx, -dz))
+  return (1 - smooth(470, 600, rho)) * (1 - smooth(1.4, 1.75, th))
+}
+
+export function height(x: number, z: number) {
+  const r = Math.hypot(x, z), ang = Math.atan2(z, x)
+  const R = 650 + 150 * (fbm(Math.cos(ang) * 1.6 + 5, Math.sin(ang) * 1.6 + 5) - 0.5) + 60 * (fbm(x * 0.012, z * 0.012, 2) - 0.5)
+  const land = smooth(-20, 170, R - r)
+  const hills = 16 + 62 * fbm(x * 0.0045 + 3, z * 0.0045 + 7) ** 1.4
+    + 175 * bump(x, z, -140, -390, 250, 150) * (0.65 + 0.7 * fbm(x * 0.012, z * 0.012))
+    + 105 * bump(x, z, 350, -230, 170, 150) * (0.65 + 0.7 * fbm(x * 0.014 + 4, z * 0.014))
+  let h = mix(-32, hills, land)
+  h += 44 * bump(x, z, 300, 525, 75) + 38 * bump(x, z, -300, 520, 80, 70)
+  h = Math.max(h, -32 + 80 * bump(x, z, -790, 560, 95) + 9 * fbm(x * 0.03, z * 0.03),
+    -32 + 95 * bump(x, z, 830, 190, 85, 120), -32 + 72 * bump(x, z, 640, 800, 80), -32 + 84 * bump(x, z, -850, -250, 90, 130))
+  // Flatten the shoreline into beaches.
+  h *= 0.28 + 0.72 * smooth(1, 14, Math.abs(h))
+  const rho = Math.hypot(x - BAY.x, z - BAY.z)
+  const w = townWeight(x, z)
+  const bay = mix(-12, h, smooth(205, 292, rho))
+  const mouth = (1 - smooth(110, 200, Math.abs(x))) * smooth(380, 440, z)
+  h = mix(bay, Math.min(bay, -12), mouth)
+  const town = rho < BAY.r - 2 ? -12 : 3.2 + (rho - BAY.r) * 0.155
+  return mix(h, town, w)
+}
+
+/** Tops of solid things, on a 2 m grid, so that the player glides over and around them. */
+const N = HALF
+const tops = new Float32Array(N * N)
+export function stamp(x: number, z: number, radius: number, top: number) {
+  const c = (v: number) => Math.floor((v + HALF) / 2)
+  for (let j = c(z - radius); j <= c(z + radius); j++)
+    for (let i = c(x - radius); i <= c(x + radius); i++)
+      if (i >= 0 && j >= 0 && i < N && j < N) tops[j * N + i] = Math.max(tops[j * N + i], top)
+}
+export function solidTop(x: number, z: number) {
+  const i = Math.floor((x + HALF) / 2), j = Math.floor((z + HALF) / 2)
+  const t = i >= 0 && j >= 0 && i < N && j < N ? tops[j * N + i] : 0
+  return Math.max(0, t, height(x, z))
+}
+
+export function terrainGeometry() {
+  const seg = 340
+  const g = new PlaneGeometry(HALF * 2, HALF * 2, seg, seg).rotateX(-Math.PI / 2)
+  const p = g.attributes.position
+  for (let i = 0; i < p.count; i++) p.setY(i, height(p.getX(i), p.getZ(i)))
+  g.computeVertexNormals()
+  return g
+}
+
+/** Land height for the sea shader, which draws shallows and foam from it. */
+export function heightTexture() {
+  const n = 512, d = new Uint16Array(n * n)
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++)
+    d[j * n + i] = DataUtils.toHalfFloat(height(((i + 0.5) / n * 2 - 1) * HALF, ((j + 0.5) / n * 2 - 1) * HALF))
+  const t = new DataTexture(d, n, n, RedFormat, HalfFloatType)
+  t.magFilter = t.minFilter = LinearFilter
+  t.needsUpdate = true
+  return t
+}
