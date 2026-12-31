@@ -66,6 +66,8 @@ export class Builder {
       for (const t of [0, 2.3, 4.1]) { const p = c.clone().addScaledVector(u, Math.cos(t) * s).addScaledVector(w, Math.sin(t) * s); this.pos.push(p.x, p.y, p.z); this.nor.push(N.x, N.y, N.z); this.col.push(this.c.r, this.c.g, this.c.b) }
     }
   }
+  /** One needle or leaf with a chosen normal, so that a whole tree shades as one form. */
+  leaf(pts: number[][], n: number[], color: Color) { for (const p of pts) { this.pos.push(...p); this.nor.push(...n); this.col.push(color.r, color.g, color.b) } }
   /** The shapes split over a square grid, so that the parts out of sight are skipped. */
   tiles(size: number) {
     const groups = new Map<string, number[]>()

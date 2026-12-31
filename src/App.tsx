@@ -62,7 +62,7 @@ export function App() {
             </button>
           </nav>
           {touch && <div className="hold"><button {...hold('slow')}>Slow</button><button className="big" {...hold('boost')}>Boost</button></div>}
-          <p className={hint ? 'hint' : 'hint gone'}>{touch ? 'Drag anywhere to steer. Hold Boost to race.' : 'Steer with the arrow keys or WASD, or drag. Shift is boost, Space is slow.'}</p>
+          <p className={hint ? 'hint' : 'hint gone'}>{touch ? 'Drag anywhere to steer. Hold Boost to race.' : 'Steer with the arrow keys or WASD, or drag. Shift is boost, Space is slow. A gamepad works too.'}</p>
         </>
       ) : (
         <section>

@@ -16,6 +16,11 @@ type Plot = { x: number; z: number; yaw: number; w: number; d: number; floors: n
  */
 export function houseBuilder(walls: Builder, roofs: Builder, panes: Builder, rand: () => number, taken: [number, number, number][]) {
   const pick = <T,>(a: T[]) => a[Math.floor(rand() * a.length)]
+  /** A narrow stone shelf on one face of a house: a sill or a lintel. */
+  const ledge = (side: number, u: number, o: number, y: number, len: number, h: number, out: number, color: string) => {
+    if (Math.abs(side) === 1) walls.box(side * u, y, side * (o + out / 2 - 0.05), len, h, out, color)
+    else walls.box((side / 2) * (o + out / 2 - 0.05), y, u, out, h, len, color)
+  }
   const windows = (w: number, d: number, floors: number, sh: string | null, shop: boolean, y0 = 0, from = 0) => {
     for (const [side, len, off] of [[1, w, d / 2], [-1, w, d / 2], [2, d, w / 2], [-2, d, w / 2]] as const) {
       const n = Math.max(1, Math.floor(len / 3))
@@ -30,6 +35,8 @@ export function houseBuilder(walls: Builder, roofs: Builder, panes: Builder, ran
         if (f === 0 && side === 1 && shop) { q(panes, u - 1.05, u + 1.05, 0.5, 2.5, 0.05, '#3d6482'); continue }
         q(walls, u - 0.68, u + 0.68, y - 0.14, y + 1.74, 0, '#fbf5e6')
         q(panes, u - 0.5, u + 0.5, y, y + 1.6, 0.06, rand() < 0.6 ? '#40627e' : '#2f4a64')
+        q(walls, u - 0.03, u + 0.03, y, y + 1.6, 0.09, '#fbf5e6'); for (const h of [0.55, 1.08]) q(walls, u - 0.5, u + 0.5, y + h - 0.025, y + h + 0.025, 0.09, '#fbf5e6')
+        ledge(side, u, o, y - 0.26, 1.62, 0.13, 0.3, '#e9dcc0'); ledge(side, u, o, y + 1.74, 1.5, 0.14, 0.2, '#e9dcc0')
         if (sh) { q(walls, u - 1.14, u - 0.6, y - 0.05, y + 1.65, 0.1, sh); q(walls, u + 0.6, u + 1.14, y - 0.05, y + 1.65, 0.1, sh) }
         if (f > 0 && rand() < 0.22) q(walls, u - 0.7, u + 0.7, y - 0.5, y - 0.08, 0.3, pick(['#d8503f', '#e58aa0', '#7da04a']))
       }
@@ -77,7 +84,7 @@ export function houseBuilder(walls: Builder, roofs: Builder, panes: Builder, ran
     for (const s of [-1, 1]) { roofs.quad([s * hw, lo, D], [s * hw, lo, -D], [0, top, -D], [0, top, D], color); roofs.quad([s * hw, lo - 0.28, D], [s * hw, lo, D], [0, top, D], [0, top - 0.3, D], '#e7d4b4'); roofs.quad([s * hw, lo - 0.28, D], [s * hw, lo - 0.28, -D], [s * hw, lo, -D], [s * hw, lo, D], '#7d5140') }
   }
   const gableEnds = (w: number, d: number, H: number, rise: number, wall: string) => { walls.tri([-w / 2, H, d / 2], [w / 2, H, d / 2], [0, H + rise, d / 2], wall); walls.tri([w / 2, H, -d / 2], [-w / 2, H, -d / 2], [0, H + rise, -d / 2], wall) }
-  const pane = (u: number, y: number, z: number, w: number, h: number) => { walls.quad([u - w / 2 - 0.15, y - 0.15, z], [u + w / 2 + 0.15, y - 0.15, z], [u + w / 2 + 0.15, y + h + 0.15, z], [u - w / 2 - 0.15, y + h + 0.15, z], '#fbf5e6'); panes.quad([u - w / 2, y, z + 0.06], [u + w / 2, y, z + 0.06], [u + w / 2, y + h, z + 0.06], [u - w / 2, y + h, z + 0.06], rand() < 0.6 ? PANE : DARK) }
+  const pane = (u: number, y: number, z: number, w: number, h: number) => { walls.quad([u - w / 2 - 0.15, y - 0.15, z], [u + w / 2 + 0.15, y - 0.15, z], [u + w / 2 + 0.15, y + h + 0.15, z], [u - w / 2 - 0.15, y + h + 0.15, z], '#fbf5e6'); panes.quad([u - w / 2, y, z + 0.06], [u + w / 2, y, z + 0.06], [u + w / 2, y + h, z + 0.06], [u - w / 2, y + h, z + 0.06], rand() < 0.6 ? PANE : DARK); walls.box(u, y, z + 0.06, 0.06, h, 0.07, '#fbf5e6'); walls.box(u, y + h * 0.58, z + 0.06, w, 0.06, 0.07, '#fbf5e6'); walls.box(u, y - 0.26, z + 0.1, w + 0.5, 0.14, 0.32, '#e9dcc0') }
   const hipRoof = (w: number, d: number, H: number, rise: number, over: number, color: string) => {
     const a = w / 2 + over, b = d / 2 + over, r = Math.max(0.3, a - b), t = H + rise, y = H - 0.1
     roofs.quad([-a, y, b], [a, y, b], [r, t, 0], [-r, t, 0], color); roofs.quad([a, y, -b], [-a, y, -b], [-r, t, 0], [r, t, 0], color)

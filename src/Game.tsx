@@ -1,10 +1,12 @@
 import { useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useMemo, useRef } from 'react'
-import { Color, HalfFloatType, Mesh, OrthographicCamera, PerspectiveCamera, PlaneGeometry, RepeatWrapping, Scene, SphereGeometry, Vector2, Vector3, WebGLRenderTarget, type DirectionalLight, type Group, type HemisphereLight, type Material } from 'three'
+import { Color, HalfFloatType, Mesh, PerspectiveCamera, RepeatWrapping, SphereGeometry, Vector3, WebGLRenderTarget, type DirectionalLight, type Group, type HemisphereLight } from 'three'
 import { trainSound, wind } from './audio'
+import { pipeline } from './fx'
+import { mirror, shadeIsland } from './views'
 import { readInput } from './input'
 import { damp, mix, smooth } from './noise'
-import { MOODS, SUN, blurMaterial, oilMaterial, setMood, skyBakeMaterial, skyMaterial, time, type MoodName } from './paint'
+import { MOODS, NEAR, SUN, setMood, skyBakeMaterial, skyMaterial, time, type MoodName } from './paint'
 import { LEVELS, governor } from './quality'
 import { Rider } from './Rider'
 import { solidTop } from './terrain'
@@ -16,8 +18,9 @@ const keepSharp = new URLSearchParams(location.search).has('hold')
 const startAt = Number(new URLSearchParams(location.search).get('time')) || 0
 // `?ride=1` keeps her beside the engine, also for checking.
 const ride = new URLSearchParams(location.search).has('ride')
-const quad = new Mesh(new PlaneGeometry(2, 2)), flat = new Scene(), flatCam = new OrthographicCamera(-1, 1, 1, -1, 0, 1)
-quad.frustumCulled = false; flat.add(quad)
+// `?level=0` to `5` holds one detail setting.
+const asked = new URLSearchParams(location.search).get('level')
+const coarse = matchMedia('(pointer: coarse)').matches
 
 /** Flight state. Kept outside React, because it changes every frame. */
 export const flight = { pos: new Vector3(-455, 96, -70), yaw: -2.2, pitch: 0, roll: 0, speed: 24, turn: 0, near: 0 }
@@ -29,30 +32,27 @@ export function Game({ mood, playing, facing }: { mood: MoodName; playing: boole
   const gfx = useMemo(() => {
     const sky = new WebGLRenderTarget(2048, 1024, { type: HalfFloatType, depthBuffer: false }); sky.texture.wrapS = RepeatWrapping
     const dome = new Mesh(new SphereGeometry(10, 48, 32), skyMaterial(sky.texture)); dome.frustumCulled = false; dome.renderOrder = 10
-    const target = () => new WebGLRenderTarget(4, 4, { type: HalfFloatType })
-    return { sky, dome, bake: skyBakeMaterial(), a: target(), b: new WebGLRenderTarget(4, 4, { depthBuffer: false }), blur: blurMaterial(), oil: oilMaterial() }
+    return { sky, dome, bake: skyBakeMaterial(), fx: pipeline(gl), mirror: mirror(gl, scene, world.sea) }
   }, [])
   const look = useRef({ pos: new Vector3(), at: new Vector3(), roll: 0, fresh: true, blur: 0, orbit: 2.6, train: new Vector3() })
-  const perf = useRef({ frame: 0, held: 0, q: governor(matchMedia('(pointer: coarse)').matches ? 1 : 0) })
-
-  const pass = (m: Material, to: WebGLRenderTarget | null) => { quad.material = m; gl.setRenderTarget(to); gl.render(flat, flatCam) }
+  const perf = useRef({ frame: 0, held: 0, q: governor(asked ? Number(asked) : coarse ? 4 : 0, coarse) })
 
   useEffect(() => {
     setMood(mood); const m = MOODS[mood]
     sun.current!.color.set(m.light); sun.current!.intensity = m.power
     fill.current!.color.set(m.sky); fill.current!.groundColor.set(m.ground); fill.current!.intensity = m.fill
     world.tint(new Color(m.light).multiplyScalar(m.power * 0.22).add(new Color(m.sky).multiplyScalar(m.fill * 0.24)))
-    pass(gfx.bake, gfx.sky); gl.setRenderTarget(null)
+    gfx.fx.draw(gfx.bake, gfx.sky); shadeIsland(gl, scene); gl.setRenderTarget(null)
   }, [mood])
 
-  const sharpen = () => setDpr(Math.min(devicePixelRatio, keepSharp ? 2 : LEVELS[perf.current.q.level].dpr))
-  useEffect(() => { sharpen(); gl.shadowMap.autoUpdate = false }, [])
+  const sharpen = () => setDpr(Math.min(devicePixelRatio, LEVELS[perf.current.q.level].px / Math.min(innerWidth, innerHeight)))
+  useEffect(() => { sharpen(); gl.shadowMap.autoUpdate = false; addEventListener('resize', sharpen); return () => removeEventListener('resize', sharpen) }, [])
 
   useFrame((state, delta) => {
     const q = perf.current, raw = delta + q.held
     if (q.q.halve && raw < 1 / 70) { q.held = raw; return }
     q.held = 0; q.frame++
-    if (!document.hidden && !keepSharp && q.q.frame(raw)) sharpen()
+    if (!document.hidden && !keepSharp && !asked && q.q.frame(raw)) sharpen()
     const detail = LEVELS[q.q.level]
     const dt = Math.min(raw, 0.05), t = state.clock.elapsedTime + startAt, f = flight, cam = camera as PerspectiveCamera
     time.value = t
@@ -110,28 +110,23 @@ export function Game({ mood, playing, facing }: { mood: MoodName; playing: boole
     const s = sun.current!, snap = 2
     if (q.frame % detail.shadowEvery === 0 || q.frame < 5) {
       s.target.position.set(Math.round((p.x + fx * 60) / snap) * snap, Math.round(p.y / 8) * 8 - 20, Math.round((p.z + fz * 60) / snap) * snap)
-      s.position.copy(s.target.position).addScaledVector(SUN, 320); s.target.updateMatrixWorld()
+      s.position.copy(s.target.position).addScaledVector(SUN, 320); s.target.updateMatrixWorld(); NEAR.copy(s.target.position)
       gl.shadowMap.needsUpdate = true
     }
 
     const above = p.y - solidTop(p.x, p.z)
-    world.update(t, p, detail, above); wind(f.speed, t)
+    world.update(t, dt, p, detail, above); wind(f.speed, t)
     const engine = world.train.head, gone = engine.distanceTo(p); trainSound(gone, engine.distanceTo(L.train) / dt, t); L.train.copy(engine)
     if (ride) { p.set(engine.x + 9, engine.y + 7, engine.z + 26); f.yaw = 0.25; L.fresh = true }
 
-    // Paint the frame: scene, then speed blur, then oil brush.
-    const size = gl.getDrawingBufferSize(new Vector2())
-    // The scene may be drawn smaller, but the brush pass always runs at full size, so edges stay smooth.
-    const w = Math.round(size.x * detail.scale), h = Math.round(size.y * detail.scale)
-    if (gfx.a.width !== w || gfx.a.height !== h) { gfx.a.setSize(w, h); gfx.b.setSize(w, h) }
+    // Paint the frame: the sea's reflection, the scene, then light and brush.
     const close = 1 - smooth(4, 70, above)
-    L.blur = damp(L.blur, (1 - o) * fast * (0.06 + 0.12 * close), 5, dt)
-    const sc = new Vector3().copy(p).project(cam)
-    gfx.blur.uniforms.uMap.value = gfx.a.texture; gfx.blur.uniforms.uAmount.value = L.blur; gfx.blur.uniforms.uCentre.value.set(sc.x / 2 + 0.5, sc.y / 2 + 0.5, cam.aspect)
-    gfx.oil.uniforms.uMap.value = gfx.b.texture
-    const brush = Math.max(1, Math.min(size.x, size.y) / 560); gfx.oil.uniforms.uPx.value.set(brush / size.x, brush / size.y, 0); gfx.oil.uniforms.uKeep.value.set(sc.x / 2 + 0.5, sc.y / 2 + 0.52, 1 + 1.4 * o)
-    gl.setRenderTarget(gfx.a); gl.render(scene, cam)
-    pass(gfx.blur, gfx.b); pass(gfx.oil, null)
+    L.blur = damp(L.blur, (1 - o) * fast * (0.05 + 0.055 * close), 5, dt)
+    const sc = new Vector3().copy(p).project(cam), focus = sc.multiplyScalar(0.5).addScalar(0.5)
+    const target = gfx.fx.target(detail)
+    gfx.mirror(cam, target, detail.mirror, world.meadows, world.simpleWoods)
+    gl.setRenderTarget(target); gl.render(scene, cam)
+    gfx.fx.paint(detail, cam, focus, 1 + 1.4 * o, L.blur, MOODS[mood].night === 1 ? 0.35 : 1)
   }, 1)
 
   return (
@@ -139,8 +134,8 @@ export function Game({ mood, playing, facing }: { mood: MoodName; playing: boole
       <primitive object={gfx.dome} />
       <primitive object={world.root} />
       <hemisphereLight ref={fill} />
-      <directionalLight ref={sun} castShadow shadow-mapSize={[2048, 2048]} shadow-bias={-0.0006} shadow-normalBias={0.35}
-        shadow-camera-left={-150} shadow-camera-right={150} shadow-camera-top={150} shadow-camera-bottom={-150} shadow-camera-near={10} shadow-camera-far={700} />
+      <directionalLight ref={sun} castShadow shadow-mapSize={coarse ? [2048, 2048] : [4096, 4096]} shadow-bias={-0.0004} shadow-normalBias={coarse ? 0.35 : 0.18} shadow-radius={1.6}
+        shadow-camera-left={-160} shadow-camera-right={160} shadow-camera-top={160} shadow-camera-bottom={-160} shadow-camera-near={10} shadow-camera-far={700} />
       <group ref={rider}><Rider motion={flight} /></group>
     </>
   )

@@ -1,4 +1,4 @@
-import { AdditiveBlending, Color, DataTexture, DoubleSide, MeshToonMaterial, NearestFilter, RedFormat, ShaderMaterial, Vector3, type Side, type Texture, DataUtils, HalfFloatType, LinearFilter, RGFormat, RepeatWrapping } from 'three'
+import { AdditiveBlending, Color, DepthTexture, FloatType, LessEqualCompare, Matrix4, ShaderChunk, WebGLRenderTarget, DataTexture, DoubleSide, MeshToonMaterial, RedFormat, ShaderMaterial, Vector3, type Side, type Texture, DataUtils, HalfFloatType, LinearFilter, RGFormat, RepeatWrapping } from 'three'
 import { rng } from './noise'
 
 export const time = { value: 0 }
@@ -7,7 +7,7 @@ export const time = { value: 0 }
 const v = (x: number, y: number, z: number) => new Vector3(x, y, z)
 type Mood = { sun: Vector3; haze: string; low: Vector3; high: Vector3; lit: Vector3; mid: Vector3; shade: Vector3; sea: Vector3; light: string; power: number; sky: string; ground: string; fill: number; night: number; mist: number }
 export const MOODS = {
-  day: { sun: v(0.55, 0.62, 0.42), haze: '#b5d9ee', low: v(0.4, 0.71, 0.89), high: v(0.02, 0.2, 0.6), lit: v(1, 0.975, 0.93), mid: v(0.72, 0.79, 0.89), shade: v(0.4, 0.49, 0.66), sea: v(1, 1, 1), light: '#fff0cf', power: 2.65, sky: '#b9d4ff', ground: '#8fa05c', fill: 1.25, night: 0, mist: 0.1 },
+  day: { sun: v(0.55, 0.62, 0.42), haze: '#b5d9ee', low: v(0.4, 0.71, 0.89), high: v(0.02, 0.2, 0.6), lit: v(1, 0.975, 0.93), mid: v(0.72, 0.79, 0.89), shade: v(0.4, 0.49, 0.66), sea: v(1, 1, 1), light: '#fff0cf', power: 2.65, sky: '#b9d4ff', ground: '#8fa05c', fill: 1.25, night: 0, mist: 0.2 },
   dusk: { sun: v(-0.5, 0.3, -0.75), haze: '#c9a2cf', low: v(0.86, 0.5, 0.62), high: v(0.1, 0.08, 0.4), lit: v(1, 0.8, 0.74), mid: v(0.76, 0.52, 0.76), shade: v(0.32, 0.25, 0.58), sea: v(1.5, 0.72, 0.95), light: '#ffb48a', power: 2.7, sky: '#a894ea', ground: '#7a5a78', fill: 1.35, night: 0.55, mist: 0.34 },
   night: { sun: v(0.5, 0.42, -0.7), haze: '#30406f', low: v(0.13, 0.16, 0.36), high: v(0.012, 0.02, 0.1), lit: v(0.25, 0.31, 0.54), mid: v(0.11, 0.15, 0.33), shade: v(0.045, 0.06, 0.17), sea: v(0.42, 0.42, 0.62), light: '#9db4ff', power: 1.15, sky: '#5468b8', ground: '#28344e', fill: 0.95, night: 1, mist: 0.42 },
 } satisfies Record<string, Mood>
@@ -57,14 +57,31 @@ vec3 haze(vec3 c,vec3 wp){float d=distance(wp,cameraPosition);
 const CLOUD_SHADE = `float cloudShade(vec2 q){float n=n3(vec3(q*.0052-vec2(uTime*.012,0.),2.))*.7+n3(vec3(q*.017,5.))*.3;return mix(.56,1.08,smoothstep(.40,.56,n));}
 `
 // Light falls in a few soft steps, the way a background painter blocks in shadows.
-const steps = new DataTexture(new Uint8Array([70, 120, 205, 240, 255]), 5, 1, RedFormat)
-steps.minFilter = steps.magFilter = NearestFilter
+const steps = new DataTexture(Uint8Array.from({ length: 128 }, (_, i) => {
+  const x = i / 127, s = (a: number, b: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t) }
+  return 40 + 62 * s(0, 0.46) + 100 * s(0.47, 0.6) + 53 * s(0.66, 0.95)
+}), 128, 1, RedFormat)
+steps.minFilter = steps.magFilter = LinearFilter
 steps.needsUpdate = true
 
-type PaintOptions = { color?: string; vertexColors?: boolean; scale?: number; strength?: number; code?: string; vertex?: string; vertexVaryings?: string; side?: Side; haze?: boolean; glow?: string }
+// The whole island casts shadows once per mood into one map, so far hills, woods and streets keep their shade.
+const FAR = 4096
+export const farShadow = new WebGLRenderTarget(FAR, FAR); farShadow.depthTexture = new DepthTexture(FAR, FAR, FloatType)
+farShadow.depthTexture.compareFunction = LessEqualCompare; farShadow.depthTexture.magFilter = farShadow.depthTexture.minFilter = LinearFilter
+/** Where the detailed shadows around the rider are centred, and how strong shadows are. */
+export const NEAR = new Vector3()
+export const farMatrix = new Matrix4()
+const shadeU = { uFar: { value: farShadow.depthTexture }, uFarM: { value: farMatrix }, uNear: { value: NEAR } }
+const FAR_SHADE = `uniform highp sampler2DShadow uFar;uniform mat4 uFarM;uniform vec3 uNear;
+float farShade(vec3 wp,vec3 n){vec3 c=(uFarM*vec4(wp+n*1.1,1.)).xyz;if(any(greaterThan(abs(c-.5),vec3(.499))))return 1.;
+ float s=0.;for(int i=0;i<4;i++){vec2 o=vec2(float(i&1)-.5,float(i>>1)-.5)*1.3/4096.;s+=texture(uFar,vec3(c.xy+o,c.z-.0006));}return s*.25;}
+`
+const LIGHTS = ShaderChunk.lights_fragment_begin.replace('getDirectionalLightInfo( directionalLight, directLight );', 'getDirectionalLightInfo( directionalLight, directLight );\n{float k=smoothstep(105.,150.,distance(vWP,uNear));if(k>0.)directLight.color*=mix(1.,farShade(vWP,normalize(vWN)),k);}')
+
+type PaintOptions = { lib?: string; color?: string; vertexColors?: boolean; scale?: number; strength?: number; code?: string; vertex?: string; vertexVaryings?: string; side?: Side; haze?: boolean; glow?: string }
 
 /** Cel-shaded material with visible brush dabs, placed in world space. `code` can repaint `c` from `vWP` and `vWN`. */
-export function paint({ color = '#ffffff', vertexColors = false, scale = 1, strength = 0.16, code = '', vertex = '', vertexVaryings = '', side, haze = true, glow = '' }: PaintOptions = {}) {
+export function paint({ lib = '', color = '#ffffff', vertexColors = false, scale = 1, strength = 0.16, code = '', vertex = '', vertexVaryings = '', side, haze = true, glow = '' }: PaintOptions = {}) {
   const m = new MeshToonMaterial({ color, vertexColors, gradientMap: steps })
   if (side !== undefined) m.side = side
   m.onBeforeCompile = (s) => {
@@ -73,6 +90,9 @@ export function paint({ color = '#ffffff', vertexColors = false, scale = 1, stre
     s.uniforms.uNight = NIGHT
     s.uniforms.uMist = MIST
     s.uniforms.uHaze = { value: HAZE }
+    s.uniforms.uSun = { value: SUN }
+    s.uniforms.uLow = { value: LOW }
+    if (haze) Object.assign(s.uniforms, shadeU)
     s.vertexShader = s.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vWP;varying vec3 vWN;uniform float uTime;\n' + vertexVaryings + NOISE)
       .replace('#include <begin_vertex>', '#include <begin_vertex>\n' + vertex)
@@ -83,7 +103,8 @@ export function paint({ color = '#ffffff', vertexColors = false, scale = 1, stre
         #endif
         vWP=(modelMatrix*pw).xyz;vWN=mat3(modelMatrix)*pn;`)
     s.fragmentShader = s.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWP;varying vec3 vWN;uniform float uTime,uNight;uniform vec3 uHaze;\n' + vertexVaryings.replace(/attribute[^;]*;/g, '') + NOISE + CLOUD_SHADE + HAZE_GLSL)
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWP;varying vec3 vWN;uniform float uTime,uNight;uniform vec3 uHaze,uSun,uLow;\n' + vertexVaryings.replace(/attribute[^;]*;/g, '') + NOISE + CLOUD_SHADE + HAZE_GLSL + (haze ? FAR_SHADE : '') + lib)
+      .replace('#include <lights_fragment_begin>', haze ? LIGHTS : '#include <lights_fragment_begin>')
       .replace('#include <color_fragment>', `#include <color_fragment>
         {vec3 c=diffuseColor.rgb;vec3 wn=normalize(vWN);
         ${code}
@@ -96,11 +117,16 @@ export function paint({ color = '#ffffff', vertexColors = false, scale = 1, stre
   return m
 }
 
+/** The colour of open grass, shared by the land and the blades that grow on it. */
+const GRASS = `vec3 grassAt(vec2 q){float big=f3(vec3(q*.011,1.)),mid=f3(vec3(q*.06,4.));
+ vec3 g=mix(vec3(.10,.27,.045),vec3(.27,.43,.10),dab(big)*.75+big*.25);g=mix(g,vec3(.45,.53,.17),smoothstep(.50,.76,mid)*.55);
+ return g*mix(vec3(1.),vec3(1.22,1.08,.72),smoothstep(.45,.7,n3(vec3(q*.021,12.))));}
+`
+export const TERRAIN_LIB = GRASS
 export const TERRAIN_CODE = /* glsl */ `
  vec2 q=vWP.xz;float y=vWP.y;
  float big=f3(vec3(q*.011,1.)),mid=f3(vec3(q*.06,4.)),fine=f3(vec3(q*.45,2.));
- vec3 grass=mix(vec3(.12,.33,.07),vec3(.33,.52,.10),dab(big));
- grass=mix(grass,vec3(.52,.62,.16),smoothstep(.55,.72,mid)*.5);
+ vec3 grass=grassAt(q);
  // Farm strips on the gentle slopes.
  float farm=smoothstep(.56,.6,n3(vec3(q*.0062,9.)))*smoothstep(.9,.95,wn.y)*smoothstep(10.,16.,y);
  vec2 fr=mat2(.86,.5,-.5,.86)*q;vec2 id=floor(fr/vec2(58.,36.));float k=h31(vec3(id,3.));
@@ -109,11 +135,14 @@ export const TERRAIN_CODE = /* glsl */ `
  vec2 e=abs(fract(fr/vec2(58.,36.))-.5);crop=mix(crop,vec3(.17,.34,.10),step(.472,max(e.x,e.y)));
  grass=mix(grass,crop,farm);
  // Flowers show up when you fly low.
- float fl=step(.80,n3(vec3(q*1.7,6.)))*smoothstep(.5,.62,n3(vec3(q*.03,8.)))*(1.-farm);
- grass=mix(grass,mix(vec3(.95,.85,.55),vec3(.93,.45,.42),step(.5,n3(vec3(q*.09,1.)))),fl*.85*(1.-smoothstep(60.,260.,distance(vWP,cameraPosition))));
- c=grass*(.86+.28*fine);
- c=mix(c,c*vec3(1.22,1.08,.72),smoothstep(.45,.7,n3(vec3(q*.021,12.))));
- vec3 rock=mix(vec3(.42,.36,.33),vec3(.72,.64,.54),dab(f3(vWP*vec3(.10,.35,.10))));
+ float fl=step(.84,n3(vec3(q*4.5,6.)))*smoothstep(.5,.62,n3(vec3(q*.03,8.)))*(1.-farm);
+ grass=mix(grass,mix(vec3(.95,.85,.55),vec3(.93,.45,.42),step(.5,n3(vec3(q*.09,1.)))),fl*.7*smoothstep(90.,150.,distance(vWP,cameraPosition))*(1.-smoothstep(260.,480.,distance(vWP,cameraPosition))));
+ c=grass*(.80+.30*fine+.16*n3(vec3(q*2.3,5.)));
+ // Cliffs are laid down in layers, with cracks and mossy ledges.
+ float bed=vWP.y*.75+f3(vWP*.05)*6.+f3(vWP*.31)*1.3,layer=n3(vec3(floor(bed)*7.3,q*.03)),crack=min(abs(n3(vWP*vec3(.55,.16,.55))-.5),abs(n3(vWP*vec3(1.3,.5,1.3)+9.)-.5)*1.3);
+ vec3 rock=mix(vec3(.30,.25,.24),vec3(.70,.60,.48),clamp(layer*.75+f3(vWP*vec3(.3,.9,.3))*.5-.12,0.,1.));
+ rock*=.62+.38*smoothstep(0.,.16,fract(bed));rock*=.74+.26*smoothstep(.0,.06,crack);rock*=.84+.32*n3(vWP*vec3(2.1,3.4,2.1));
+ rock=mix(rock,vec3(.24,.32,.12),smoothstep(.48,.66,wn.y+(fine-.5)*.3)*.7);
  c=mix(c,rock,1.-smoothstep(.70,.80,wn.y+(mid-.5)*.14));
  c=mix(c,rock*1.12,smoothstep(120.,165.,y+mid*40.));
  vec3 sand=mix(vec3(.90,.76,.50),vec3(.97,.87,.65),fine);sand=mix(vec3(.62,.52,.36),sand,smoothstep(.1,1.2,y));
@@ -133,34 +162,62 @@ export const TERRAIN_CODE = /* glsl */ `
  c+=uNight*tw*road*vec3(.95,.45,.12)*.55*smoothstep(.35,.8,n3(vec3(q*.075,3.)));
  c*=cloudShade(q);
 `
+/** Plaster, brick patches and weather stains on walls. */
+export const WALL_CODE = /* glsl */ `
+ float near=1.-smoothstep(120.,420.,distance(vWP,cameraPosition));if(near>0.&&abs(wn.y)<.4){
+ float u=dot(vWP,vec3(-wn.z,0.,wn.x)),sum=c.r+c.g+c.b;float pale=smoothstep(1.1,1.5,sum);
+ c*=1.-.16*near*pale*smoothstep(.5,.85,n3(vec3(u*1.1,vWP.y*.16,3.)));
+ c*=.94+.12*near*n3(vec3(u*3.1,vWP.y*3.1,1.));
+ vec2 br=vec2(u*1.9,vWP.y*4.2);br.x+=.5*mod(floor(br.y),2.);vec2 bf=abs(fract(br)-.5);float gap=step(.44,bf.x)+step(.40,bf.y);
+ float bare=smoothstep(.77,.80,n3(vec3(u*.34,vWP.y*.42,floor(vWP.x*.03)+floor(vWP.z*.03)))+.12*n3(vec3(br*1.3,2.))-.05)*pale;
+ vec3 brick=mix(vec3(.50,.26,.17),vec3(.66,.38,.24),h31(vec3(floor(br),4.)))*(gap>.5?1.25:1.);c=mix(c,brick,bare*near*.75);}
+`
+/** Window glass with thin bars, a gradient of sky and a slanting streak of light. */
+export const PANE_CODE = /* glsl */ `
+ vec3 V=normalize(cameraPosition-vWP);float u=dot(vWP,vec3(-wn.z,0.,wn.x));float face=1.-abs(dot(V,wn));
+ c=mix(c,uLow*.75,(.12+.55*face*face)*(1.-uNight*.8));c+=uLow*.28*smoothstep(.55,.75,n3(vec3((u+vWP.y)*.7,3.,1.)))*(1.-uNight);
+`
+/** Sunlight glowing through leaves. */
+export const LEAF_CODE = /* glsl */ `
+ vec3 V=normalize(cameraPosition-vWP);float thru=pow(max(dot(-V,uSun),0.),3.);
+ c*=1.+vec3(.9,.75,.1)*thru*(1.-uNight);c*=.86+.28*n3(vWP*.9);c*=mix(1.,cloudShade(vWP.xz),.7);
+`
 export const ROOF_CODE = /* glsl */ `
  float near=1.-smoothstep(90.,320.,distance(vWP,cameraPosition));
- float row=fract(vWP.y*2.1);c*=1.-.24*smoothstep(.72,.95,row)*near*step(abs(wn.y),.97);
- c*=.92+.2*n3(vec3(floor(vWP.y*2.1),floor((vWP.x+vWP.z)*1.3),floor((vWP.x-vWP.z)*1.3)))*near;
+ if(abs(wn.y)<.97&&near>0.){vec2 h=normalize(vec2(-wn.z,wn.x)+1e-5);float u=dot(vWP.xz,h)*2.3,y=vWP.y*2.3;u+=.5*mod(floor(y),2.);
+ float row=fract(y),arc=abs(fract(u)-.5);c*=1.-near*(.34*smoothstep(.30,.0,row+arc*arc*1.1)+.20*smoothstep(.40,.5,arc));
+ c*=1.+near*.16*smoothstep(.5,.9,row);c*=mix(1.,.80+.42*h31(vec3(floor(u),floor(y),2.)),near*.8);}
+ c=mix(c,vec3(.36,.40,.20),.35*smoothstep(.62,.8,n3(vWP*.33)));
 `
 
 export function waterMaterial(map: Texture) {
   return new ShaderMaterial({
-    uniforms: { uNoise, uMist: MIST, uTime: time, uHaze: { value: HAZE }, uMap: { value: map }, uSun: { value: SUN }, uSea: { value: SEA }, uLow: { value: LOW }, uLit: { value: LIT } },
+    uniforms: { ...shadeU, uMirror: { value: null as Texture | null }, uMirrorM: { value: new Matrix4() }, uMirrorOn: { value: 0 }, uMid: { value: MID }, uNoise, uMist: MIST, uTime: time, uHaze: { value: HAZE }, uMap: { value: map }, uSun: { value: SUN }, uSea: { value: SEA }, uLow: { value: LOW }, uLit: { value: LIT } },
     vertexShader: 'varying vec3 vWP;void main(){vWP=(modelMatrix*vec4(position,1.)).xyz;gl_Position=projectionMatrix*viewMatrix*vec4(vWP,1.);}',
     fragmentShader: `varying vec3 vWP;uniform float uTime;uniform vec3 uHaze,uSun,uSea,uLow,uLit;uniform sampler2D uMap;
     ${NOISE}${HAZE_GLSL}
+    ${FAR_SHADE}uniform sampler2D uMirror;uniform mat4 uMirrorM;uniform float uMirrorOn;uniform vec3 uMid;
+    float swell(vec2 q){return n3(vec3(q*vec2(.05,.085)+uTime*.10,uTime*.13))*1.5+n3(vec3(q*vec2(.17,.29)-uTime*.2,uTime*.25))*.55+n3(vec3(q*vec2(.62,.95)+uTime*.35,uTime*.4))*.17;}
     void main(){
       vec2 q=vWP.xz;float d=distance(vWP,cameraPosition);vec3 V=normalize(cameraPosition-vWP);
       vec2 uv=q/2000.+.5;vec2 in2=step(abs(uv-.5),vec2(.499));
-      float land=mix(-32.,texture2D(uMap,uv).r,in2.x*in2.y);
-      float a=n3(vec3(q*vec2(.035,.06)+uTime*.12,uTime*.12)),b=n3(vec3(q*vec2(.16,.27)-uTime*.25,uTime*.3));
-      float w=a*.6+b*.4;
-      vec3 deep=vec3(.035,.20,.42),blue=vec3(.05,.34,.58),shoal=vec3(.16,.62,.66);
-      vec3 c=mix(deep,blue,dab(w+.04)*.75+.12*smoothstep(.4,.7,n3(vec3(q*.004,2.))));
-      c=mix(c,shoal,smoothstep(-13.,-1.,land+w*3.));c*=uSea;
-      float fres=pow(1.-max(V.y,0.),4.);c=mix(c,uLow,fres*.6);
-      // White dabs on the wave crests, and a sun path.
-      float crest=smoothstep(.78,.81,b*.72+a*.36);c=mix(c,uLit,crest*.5*(1.-smoothstep(150.,900.,d)));
-      vec3 n=normalize(vec3((a-.5)*.5+(b-.5)*.7,1.,(n3(vec3(q*.2+9.,uTime*.3))-.5)*.7));
-      float g=pow(max(dot(reflect(-V,n),uSun),0.),70.);c+=uLit*smoothstep(.25,.6,g)*.75;
-      float shore=land+sin(uTime*.7+n3(vec3(q*.03,1.))*7.)*.35;
-      float foam=smoothstep(-1.5,-.5,shore+b*1.1-.4)+.6*smoothstep(.35,.0,abs(shore+2.6+a*1.4-.7));
+      float land=mix(-32.,texture2D(uMap,uv*(500./501.)+.5/501.).r,in2.x*in2.y);
+      float e=.35+d*.004,w=swell(q),wx=swell(q+vec2(e,0.)),wz=swell(q+vec2(0.,e));
+      float flatten=1./(1.+d*.006);vec3 n=normalize(vec3((w-wx)/e*.55*flatten,1.,(w-wz)/e*.55*flatten));
+      float a=clamp(w/2.2,0.,1.);
+      vec3 deep=vec3(.012,.13,.30),blue=vec3(.03,.30,.50),shoal=vec3(.13,.60,.60);
+      vec3 c=mix(deep,blue,smoothstep(.25,.75,a)*.8+.2*smoothstep(.4,.7,n3(vec3(q*.004,2.))));
+      c=mix(c,shoal,smoothstep(-15.,-1.,land+a*3.));c+=vec3(.0,.10,.09)*smoothstep(.55,.9,a);c*=uSea;
+      c*=mix(.62,1.,farShade(vWP,vec3(0.,1.,0.)));
+      float fres=.03+.97*pow(1.-max(dot(V,n),0.),4.2);vec3 R=reflect(-V,n);
+      vec3 mir=mix(uLow,uMid,smoothstep(.1,.6,R.y)*.4);
+      if(uMirrorOn>.5){vec4 m=uMirrorM*vec4(vWP,1.);vec2 o=n.xz*vec2(.55,1.1)*min(1.,18./d+.25);vec3 s=texture2D(uMirror,clamp(m.xy/m.w+o,.002,.998)).rgb;mir=min(s,vec3(1.6));}
+      c=mix(c,mir,clamp(fres,0.,1.)*.82);
+      // White dabs on the wave crests, and a glittering path to the sun.
+      float crest=smoothstep(.70,.95,a)*smoothstep(.56,.72,n3(vec3(q*vec2(.7,1.5),uTime*.35))*.6+n3(vec3(q*vec2(1.9,3.4),uTime*.5))*.4);c=mix(c,uLit,crest*.8*(1.-smoothstep(120.,800.,d)));
+      float g=pow(max(dot(R,uSun),0.),90.);c+=uLit*(smoothstep(.2,.7,g)*1.1+g*.35);
+      float shore=land+sin(uTime*.7+n3(vec3(q*.03,1.))*7.)*.35,lace=n3(vec3(q*.8,uTime*.15))*.6+n3(vec3(q*2.1,uTime*.2))*.4;
+      float foam=smoothstep(-1.6,-.4,shore+lace*1.4-.7)+.7*smoothstep(.45,.0,abs(shore+2.6+a*1.6-.8))*smoothstep(.3,.6,lace)+.4*smoothstep(.4,0.,abs(shore+5.2+a*2.))*smoothstep(.45,.7,lace);
       c=mix(c,uLit,clamp(foam,0.,1.)*.88);
       gl_FragColor=vec4(haze(c,vWP),1.);
       #include <colorspace_fragment>
@@ -221,43 +278,63 @@ export const cloudMaterial = () => new ShaderMaterial({
   vertexShader: `attribute vec4 aCloud;varying vec3 vWP,vN;varying float vH;uniform float uTime;${NOISE}
   void main(){
     vec4 p=instanceMatrix*vec4(position,1.);vec3 n=normalize(position);
-    p.xyz+=n*(f3(p.xyz*.045)-.5)*16.;
+    p.xyz+=n*((f3(p.xyz*.045)-.5)*17.+(n3(p.xyz*.16)-.5)*4.);
     float x=aCloud.x+uTime*2.2;p.x+=mod(x+1500.,3000.)-1500.-aCloud.x;
     vH=(p.y-aCloud.y)/aCloud.w;vN=n;vWP=p.xyz;gl_Position=projectionMatrix*viewMatrix*p;}`,
   fragmentShader: `varying vec3 vWP,vN;varying float vH;uniform float uTime;uniform vec3 uHaze,uSun,uLit,uMid,uShade;${NOISE}${HAZE_GLSL}
   void main(){
-    vec3 n=normalize(vN+(vec3(f3(vWP*.09),f3(vWP*.09+20.),f3(vWP*.09+40.))-.5)*1.5);
+    vec3 V=normalize(cameraPosition-vWP),n=normalize(vN+(vec3(f3(vWP*.09),f3(vWP*.09+20.),f3(vWP*.09+40.))-.5)*1.7);
+    float rim=max(dot(normalize(vN),V),0.)+(f3(vWP*.13)-.5)*.5;if(smoothstep(.02,.50,rim)<fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))*.9+.05)discard;
     float l=dot(n,uSun)*.5+vH*.55+.12;
-    vec3 c=mix(uShade,uMid,smoothstep(.0,.3,l));c=mix(c,uLit,smoothstep(.36,.56,l));
+    vec3 c=mix(mix(uShade,uMid,.35),uMid,smoothstep(-.05,.34,l));c=mix(c,uLit*1.06,smoothstep(.32,.66,l));c+=uLit*.35*pow(max(dot(-V,uSun),0.),6.)*(1.-smoothstep(.1,.5,rim));
     gl_FragColor=vec4(haze(c,vWP),1.);
     #include <colorspace_fragment>
   }`,
 })
 
 /** Lit windows and lamps come on toward night. Panes painted lighter than #365870 are the ones with someone home. */
-export const GLOW = 'gl_FragColor.rgb=mix(gl_FragColor.rgb,vec3(1.,.62,.24)*1.1,uNight*step(.1,vColor.g));'
+export const GLOW = 'gl_FragColor.rgb=mix(gl_FragColor.rgb,vec3(1.,.60,.22)*1.75,uNight*step(.1,vColor.g));'
 
-/** Grass and flowers that wrap around the camera, planted on the land by the vertex shader. */
-export const meadowMaterial = (map: Texture) => new ShaderMaterial({
-  side: DoubleSide, uniforms: { ...sky, uNoise, uTime: time, uMap: { value: map }, uTint: { value: new Color() }, uFocus: { value: new Vector3() } },
-  vertexShader: `attribute vec3 aSeed;varying vec3 vC,vWP;uniform float uTime;uniform sampler2D uMap;uniform vec3 uFocus;${NOISE}
-  float H(vec2 q){return texture2D(uMap,q/2000.+.5).r;}
+/** Grass and flowers that wrap around the camera in a square of `size` metres, planted on the land by the vertex shader. */
+export const meadowMaterial = (map: Texture, size: number, tall: number) => new ShaderMaterial({
+  side: DoubleSide, uniforms: { ...sky, ...shadeU, uNoise, uTime: time, uMap: { value: map }, uTint: { value: new Color() }, uFocus: { value: new Vector3() } },
+  vertexShader: `attribute vec3 aSeed;varying vec3 vC,vWP;varying float vS;uniform float uTime;uniform sampler2D uMap;uniform vec3 uFocus;${NOISE}${GRASS}${FAR_SHADE}
+  float H(vec2 q){return texture2D(uMap,(q/2000.+.5)*(500./501.)+.5/501.).r;}
   void main(){
-    float S=170.;vec2 q=aSeed.xy*S;q=uFocus.xz+mod(q-uFocus.xz+S*.5,S)-S*.5;
+    float S=${size.toFixed(1)};vec2 q=aSeed.xy*S;q=uFocus.xz+mod(q-uFocus.xz+S*.5,S)-S*.5;
     float h=H(q);vec2 t=q-vec2(0.,400.);float slope=abs(H(q+vec2(4.,0.))-h)+abs(H(q+vec2(0.,4.))-h);
-    float ok=step(4.5,h)*step(slope,4.)*(1.-step(length(t),500.)*step(abs(atan(t.x,-t.y)),1.5));
-    float r=distance(q,uFocus.xz);ok*=1.-smoothstep(S*.32,S*.5,r);
-    float patchy=n3(vec3(q*.03,8.));float flower=step(.62,aSeed.z)*smoothstep(.42,.6,patchy);
-    float s=(.75+.95*fract(aSeed.z*7.))*ok*(.7+.6*patchy);
+    float ok=step(4.5,h)*step(slope,4.2)*(1.-step(length(t),500.)*step(abs(atan(t.x,-t.y)),1.5));
+    float r=distance(q,uFocus.xz);ok*=1.-smoothstep(S*.34,S*.5,r);
+    if(ok<.02){gl_Position=vec4(2.,2.,2.,1.);return;}
+    float patchy=n3(vec3(q*.03,8.)),drift=n3(vec3(q*.11,5.));float flower=step(.70,aSeed.z)*smoothstep(.40,.58,patchy)*smoothstep(.35,.55,drift);
+    float s=(.65+.8*fract(aSeed.z*7.))*ok*(.65+.7*patchy)*${tall.toFixed(2)};
     vec3 p=position;float a=aSeed.z*40.;p.xz=mat2(cos(a),-sin(a),sin(a),cos(a))*p.xz;
-    p*=vec3(s,s*(flower>.5?1.15:1.),s);p.x+=sin(uTime*2.+q.x*.3+q.y*.2)*.16*p.y;
+    p*=vec3(s,s*(flower>.5?1.2:1.),s);
+    // Gusts roll over the field, and the grass parts below the broom.
+    float gust=n3(vec3(q*.035-vec2(uTime*.55,0.),uTime*.1));p.x+=(sin(uTime*2.+q.x*.3+q.y*.2)*.10+gust*.55-.15)*p.y;
+    vec2 off=q-uFocus.xz;float low=smoothstep(9.,2.,uFocus.y-h)*smoothstep(5.,.5,length(off));p.xz+=normalize(off+.01)*low*p.y*1.3;p.y*=1.-.45*low;
     vWP=vec3(q.x,h-.05,q.y)+p;
-    vec3 g=mix(vec3(.10,.27,.05),mix(vec3(.42,.60,.13),vec3(.80,.74,.30),smoothstep(.4,.75,n3(vec3(q*.05,2.)))),clamp(position.y*.9+patchy*.3-.1,0.,1.));
-    float k=fract(aSeed.z*31.);vec3 f=k<.4?vec3(.92,.20,.14):k<.7?vec3(.97,.95,.88):k<.87?vec3(.95,.72,.18):vec3(.50,.38,.80);
-    vC=mix(g,f,flower*step(.6,position.y));
+    vec3 base=grassAt(q),tip=mix(base*1.36+vec3(.035,.035,.02),vec3(.66,.62,.32),smoothstep(.5,.8,n3(vec3(q*.05,2.)))*.5);
+    vec3 g=mix(base*.62,tip,clamp(position.y*1.1+gust*.25-.12,0.,1.))*(.85+.3*fract(aSeed.z*53.));
+    float k=n3(vec3(q*.045,21.))*.7+fract(aSeed.z*31.)*.3;vec3 f=k<.33?vec3(.90,.17,.12):k<.52?vec3(.98,.96,.90):k<.68?vec3(.97,.74,.18):vec3(.52,.40,.85);
+    vC=mix(g,f,flower*step(.56,position.y));vS=mix(.42,1.,farShade(vWP,vec3(0.,1.,0.)));
     gl_Position=projectionMatrix*viewMatrix*vec4(vWP,1.);}`,
-  fragmentShader: `varying vec3 vC,vWP;uniform vec3 uHaze,uTint;uniform float uTime;${NOISE}${CLOUD_SHADE}${HAZE_GLSL}void main(){gl_FragColor=vec4(haze(vC*uTint*cloudShade(vWP.xz),vWP),1.);
+  fragmentShader: `varying vec3 vC,vWP;varying float vS;uniform vec3 uHaze,uTint,uSun;uniform float uTime,uNight;${NOISE}${CLOUD_SHADE}${HAZE_GLSL}void main(){
+    float thru=pow(max(dot(normalize(vWP-cameraPosition),uSun),0.),3.)*(1.-uNight);
+    gl_FragColor=vec4(haze(vC*uTint*vS*(1.+thru*vec3(.45,.4,.1))*cloudShade(vWP.xz),vWP),1.);
   #include <colorspace_fragment>
+  }`,
+})
+
+/** The foamy wake she draws when she skims the sea. */
+export const wakeMaterial = () => new ShaderMaterial({
+  transparent: true, depthWrite: false, side: DoubleSide, uniforms: { uNoise, uTime: time, uLit: { value: LIT }, uHaze: { value: HAZE }, uMist: MIST },
+  vertexShader: 'attribute vec3 aFoam;varying vec3 vK,vWP;void main(){vK=aFoam;vWP=position;gl_Position=projectionMatrix*viewMatrix*vec4(position,1.);}',
+  fragmentShader: `varying vec3 vK,vWP;uniform float uTime;uniform vec3 uLit,uHaze;${NOISE}${HAZE_GLSL}
+  void main(){float e=abs(vK.x),l=n3(vWP*vec3(1.6,1.,1.6))*.6+n3(vWP*vec3(4.,1.,4.))*.4;
+    float edge=smoothstep(.55,.9,e)*smoothstep(1.,.93,e),core=smoothstep(.5,0.,e)*(1.-vK.y);
+    float a=(edge*.9+core)*smoothstep(vK.y*.75,vK.y*.75+.3,l+.12)*vK.z*(1.-vK.y)*smoothstep(0.,.09,vK.y);gl_FragColor=vec4(haze(uLit,vWP),clamp(a,0.,1.)*.9);
+    #include <colorspace_fragment>
   }`,
 })
 

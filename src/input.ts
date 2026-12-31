@@ -1,17 +1,25 @@
-/** One steering state, fed by touch, mouse and keyboard. x is right, y is up. */
+/** One steering state, fed by touch, mouse, keyboard and gamepad. x is right, y is up. */
 export const input = { x: 0, y: 0, boost: false, slow: false, stick: null as null | { ox: number; oy: number; x: number; y: number } }
 const keys = new Set<string>()
 const on = (...k: string[]) => k.some((c) => keys.has(c))
 let id = -1
 
+/** Left stick or d-pad steers. The right trigger or A boosts, and the left trigger or B slows. */
+function gamepad() {
+  const p = navigator.getGamepads?.().find((g) => g?.connected && g.mapping === 'standard'), dead = (v = 0) => (Math.abs(v) < 0.14 ? 0 : (v - Math.sign(v) * 0.14) / 0.86)
+  if (!p) return { x: 0, y: 0, boost: false, slow: false }
+  const b = (i: number) => (p.buttons[i]?.value ?? 0) > 0.3
+  return { x: dead(p.axes[0]) + (b(15) ? 1 : 0) - (b(14) ? 1 : 0), y: -dead(p.axes[1]) + (b(12) ? 1 : 0) - (b(13) ? 1 : 0), boost: b(7) || b(0), slow: b(6) || b(1) }
+}
+
 export function readInput() {
   const kx = (on('ArrowRight', 'KeyD') ? 1 : 0) - (on('ArrowLeft', 'KeyA') ? 1 : 0)
   const ky = (on('ArrowUp', 'KeyW') ? 1 : 0) - (on('ArrowDown', 'KeyS') ? 1 : 0)
-  const s = input.stick, R = 62
+  const s = input.stick, R = 62, g = gamepad()
   const cap = (v: number) => Math.max(-1, Math.min(1, v))
   return {
-    x: cap(kx + (s ? (s.x - s.ox) / R : 0)), y: cap(ky - (s ? (s.y - s.oy) / R : 0)),
-    boost: input.boost || on('ShiftLeft', 'ShiftRight'), slow: input.slow || on('Space'),
+    x: cap(kx + g.x + (s ? (s.x - s.ox) / R : 0)), y: cap(ky + g.y - (s ? (s.y - s.oy) / R : 0)),
+    boost: input.boost || on('ShiftLeft', 'ShiftRight') || g.boost, slow: input.slow || on('Space') || g.slow,
   }
 }
 /** Drag anywhere on the picture to steer. */

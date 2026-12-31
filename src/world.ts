@@ -2,10 +2,12 @@ import { BufferAttribute, BufferGeometry, Color, DoubleSide, Group, IcosahedronG
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
 import { Builder } from './builder'
 import { houseBuilder, type Style } from './houses'
-import { fbm, noise, rng } from './noise'
+import { rng, smooth } from './noise'
+import type { Level } from './quality'
 import { buildRailway, buildTrain } from './railway'
 import { BAY, HALF, LIGHTHOUSE, VIADUCT, height, heightTexture, stamp, terrainTiles, townWeight } from './terrain'
-import { GLOW, ROOF_CODE, TERRAIN_CODE, cloudMaterial, lightsMaterial, meadowMaterial, paint, waterMaterial } from './paint'
+import { plantTrees } from './trees'
+import { GLOW, LEAF_CODE, PANE_CODE, ROOF_CODE, TERRAIN_CODE, TERRAIN_LIB, WALL_CODE, wakeMaterial, cloudMaterial, lightsMaterial, meadowMaterial, paint, waterMaterial } from './paint'
 
 
 /** Builds the island and returns it with a function that animates its moving parts. */
@@ -127,7 +129,7 @@ export function buildWorld() {
 
   // Farmhouses and windmills in the hills.
   const mills: Object3D[] = []
-  const wallMat = paint({ vertexColors: true, scale: 0.55, strength: 0.2 })
+  const wallMat = paint({ vertexColors: true, scale: 0.55, strength: 0.12, code: WALL_CODE }), plain = paint({ vertexColors: true, scale: 0.55, strength: 0.14 })
   const sails = new Builder()
   for (let i = 0; i < 4; i++) {
     const c = Math.cos((i * Math.PI) / 2), s = Math.sin((i * Math.PI) / 2), p = (u: number, v: number, z: number) => [u * c - v * s, u * s + v * c, z]
@@ -143,7 +145,7 @@ export function buildWorld() {
     walls.at(x, y, z, yaw); roofs.at(x, y, z, yaw); panes.at(x, y, z, yaw)
     walls.tube(0, -3, 0, 4.6, 3.3, 15, '#efe3c8', 12); roofs.tube(0, 12, 0, 4, 0, 4.4, '#a8432f', 12)
     walls.quad([-0.8, 0, 4.6], [0.8, 0, 4.6], [0.8, 2.6, 4.35], [-0.8, 2.6, 4.35], '#6e5341'); panes.quad([-0.5, 6, 4.1], [0.5, 6, 4.1], [0.5, 7.4, 4], [-0.5, 7.4, 4], '#40627e')
-    const m = new Mesh(sailGeo, wallMat); m.position.set(x + Math.sin(yaw) * 4.6, y + 12, z + Math.cos(yaw) * 4.6); m.rotation.y = yaw; m.castShadow = true
+    const m = new Mesh(sailGeo, plain); m.position.set(x + Math.sin(yaw) * 4.6, y + 12, z + Math.cos(yaw) * 4.6); m.rotation.y = yaw; m.castShadow = true
     mills.push(m); root.add(m); stamp(x, z, 5, y + 15); taken.push([x, z, 8])
   }
   for (let i = 0, n = 0; i < 2500 && n < 46; i++) {
@@ -153,57 +155,19 @@ export function buildWorld() {
     for (let k = 0; k < 5; k++) { const a = rand() * 6.3, X = x + Math.cos(a) * 14, Z = z + Math.sin(a) * 14; walls.at(X, height(X, Z), Z, a); walls.tube(0, 0, 0, 1.2, 1.2, 1.7, '#dcb65c', 9) }
   }
 
-  const add = (g: BufferGeometry, m: Material, cast = true) => { const o = new Mesh(g, m); o.castShadow = cast; o.receiveShadow = true; o.matrixAutoUpdate = false; root.add(o) }
-  const TILE = 220
+  const add = (g: BufferGeometry, m: Material, cast = true) => { const o = new Mesh(g, m); o.castShadow = cast; o.receiveShadow = true; o.matrixAutoUpdate = false; o.userData.still = true; root.add(o) }
+  const TILE = 180
   for (const g of walls.tiles(TILE)) add(g, wallMat)
-  const roofMat = paint({ vertexColors: true, scale: 0.7, strength: 0.24, code: ROOF_CODE, side: DoubleSide }), glass = paint({ vertexColors: true, scale: 0.6, strength: 0.4, glow: GLOW }), landMat = paint({ code: TERRAIN_CODE, scale: 0.22, strength: 0.22 })
+  const roofMat = paint({ vertexColors: true, scale: 0.7, strength: 0.16, code: ROOF_CODE, side: DoubleSide }), glass = paint({ vertexColors: true, scale: 0.6, strength: 0.2, code: PANE_CODE, glow: GLOW }), landMat = paint({ lib: TERRAIN_LIB, code: TERRAIN_CODE, scale: 0.22, strength: 0.14 })
   for (const g of roofs.tiles(TILE)) add(g, roofMat)
   for (const g of panes.tiles(TILE)) add(g, glass, false)
   for (const g of terrainTiles()) add(g, landMat, false)
   const hmap = heightTexture()
   const sea = new Mesh(new PlaneGeometry(9000, 9000).rotateX(-Math.PI / 2), waterMaterial(hmap)); root.add(sea)
 
-  // Trees: round broadleaf, pine and cypress.
-  const kinds = [new Builder(), new Builder(), new Builder()]
-  kinds[0].tube(0, -1, 0, 0.55, 0.32, 5, '#5d4636', 6)
-  for (const [x, y, z, r] of [[0, 6.6, 0, 2.9], [1.9, 5.4, 0.6, 2.1], [-1.7, 5.2, 1, 2.2], [0.1, 5.1, -1.9, 2.1], [0.4, 8.4, 0.3, 1.9]]) { kinds[0].blob(x, y, z, r, '#7a9c34', '#24491f'); kinds[0].leaves(x, y, z, r, '#b3c24a', '#2c5522', Math.round(r * 16), rand, 0.62) }
-  kinds[1].tube(0, -1, 0, 0.45, 0.25, 4, '#5a4334', 6)
-  for (let i = 0; i < 4; i++) kinds[1].tube(0, 2 + i * 2.3, 0, 3 - i * 0.62, 0.15, 4, ['#1f4a35', '#28573a', '#336640', '#437548'][i], 8)
-  for (let i = 0; i < 90; i++) { const k = i / 90, a = i * 2.4, R = (1 - k) * 3 + 0.25, y = 2.2 + k * 10.2; const x = Math.cos(a) * R, z = Math.sin(a) * R, c = Math.cos(a), d = Math.sin(a); kinds[1].tri([x * 0.45 - d * 0.5, y + 0.9, z * 0.45 + c * 0.5], [x * 0.45 + d * 0.5, y + 0.9, z * 0.45 - c * 0.5], [x * 1.18, y - 0.45, z * 1.18], ['#2a5a3b', '#3a6e42', '#54864a'][i % 3]) }
-  kinds[2].tube(0, -1, 0, 0.3, 0.3, 2, '#5a4334', 5); kinds[2].blob(0, 6, 0, 1.45, '#4d7a3c', '#1f4a2c', 3.7)
-  const spots: Matrix4[][] = [[], [], []], up = new Vector3(0, 1, 0)
-  for (let i = 0; i < 30000 && spots[0].length + spots[1].length < 2500; i++) {
-    const x = (rand() - 0.5) * 1700, z = (rand() - 0.5) * 1700, y = height(x, z)
-    if (y < 5 || y > 140) continue
-    const t = townWeight(x, z), wood = fbm(x * 0.008 + 30, z * 0.008 + 30, 3)
-    if (t > 0.1 ? rand() > 0.34 : wood < 0.52 && rand() > 0.045) continue
-    if (Math.abs(height(x + 4, z) - y) + Math.abs(height(x, z + 4) - y) > 6 || !free(x, z, 1.5)) continue
-    const pine = t < 0.1 && noise(x * 0.004 + 9, z * 0.004) * 60 + y > 74
-    const k = pine ? 1 : rand() < (t > 0.1 ? 0.4 : 0.07) ? 2 : 0, s = (t > 0.1 ? 0.6 : 0.9) + rand() * 0.6
-    spots[k].push(new Matrix4().compose(new Vector3(x, y, z), new Quaternion().setFromAxisAngle(up, rand() * 6.3), new Vector3(s, s * (0.9 + rand() * 0.3), s)))
-    stamp(x, z, 1.5, y + [7, 9, 10][k] * s)
-  }
-  const sway = 'transformed.x+=sin(uTime*1.3+(instanceMatrix[3].x+instanceMatrix[3].z)*.08)*.012*position.y*position.y*.4;'
-  const leaf = paint({ vertexColors: true, scale: 1.5, strength: 0.5, vertex: sway, side: DoubleSide })
-  const tint = new Color()
-  // Trees stand in groves. A grove out of sight is skipped, and a distant one uses simple shapes.
-  const simple = [new Builder(), new Builder(), new Builder()]
-  simple[0].tube(0, -1, 0, 0.5, 0.35, 5, '#5d4636', 4); simple[0].blob(0, 6.3, 0, 3.7, '#93ad42', '#28501f', 0.92)
-  for (let i = 0; i < 3; i++) simple[1].tube(0, 1.7 + i * 3.1, 0, 3.1 - i * 0.8, 0, 4.9, ['#23503a', '#2f613d', '#417046'][i], 6)
-  simple[2].blob(0, 6, 0, 1.45, '#4d7a3c', '#1f4a2c', 3.7, 0)
-  const full = kinds.map((k) => mergeVertices(k.build())), low = simple.map((k) => mergeVertices(k.build()))
-  const groves: { near: InstancedMesh; far: InstancedMesh; x: number; z: number; r: number }[] = []
-  spots.forEach((list, k) => {
-    const cells = new Map<string, Matrix4[]>()
-    for (const m of list) { const id = Math.floor(m.elements[12] / 150) + ',' + Math.floor(m.elements[14] / 150), c = cells.get(id); if (c) c.push(m); else cells.set(id, [m]) }
-    for (const cell of cells.values()) {
-      const near = new InstancedMesh(full[k], leaf, cell.length), far = new InstancedMesh(low[k], leaf, cell.length)
-      cell.forEach((mat, i) => { near.setMatrixAt(i, mat); const v = 0.8 + rand() * 0.42; near.setColorAt(i, tint.setRGB(v * (0.92 + rand() * 0.25), v, v * 0.92)) })
-      far.instanceMatrix = near.instanceMatrix; far.instanceColor = near.instanceColor
-      near.castShadow = near.receiveShadow = far.receiveShadow = true; near.computeBoundingSphere(); far.computeBoundingSphere()
-      const s = near.boundingSphere!; groves.push({ near, far, x: s.center.x, z: s.center.z, r: s.radius }); root.add(near, far)
-    }
-  })
+  // Trees, bushes and rocks.
+  const sway = 'transformed.x+=(sin(uTime*1.3+(instanceMatrix[3].x+instanceMatrix[3].z)*.08)+.35*sin(uTime*4.1+position.y*2.+position.x*3.))*.012*position.y*position.y*.4;'
+  const woods = plantTrees(root, paint({ vertexColors: true, scale: 1.5, strength: 0.3, vertex: sway, code: LEAF_CODE, side: DoubleSide }), rand, free)
 
   // Boats.
   const boat = new Builder()
@@ -216,18 +180,18 @@ export function buildWorld() {
   const fleet = new InstancedMesh(boat.build(), paint({ vertexColors: true, side: DoubleSide }), boats.length)
   fleet.castShadow = true; fleet.frustumCulled = false; root.add(fleet)
 
-  const train = buildTrain(rail, wallMat, glass); root.add(train.root)
+  const train = buildTrain(rail, plain, glass); root.add(train.root)
 
   // Hot-air balloons.
   const balloons = [[-210, 175, 210, '#d9573f'], [260, 150, -40, '#e3a93f'], [60, 210, -260, '#4d8a90'], [-420, 190, -60, '#c66b86']].map(([x, y, z, c]) => {
-    const g = new SphereGeometry(9, 24, 16), p = g.attributes.position, col = new Float32Array(p.count * 3), A = new Color(c as string), B = new Color('#fbf0d8')
+    const g = new SphereGeometry(9, 48, 32), p = g.attributes.position, col = new Float32Array(p.count * 3), A = new Color(c as string), B = new Color('#fbf0d8')
     for (let i = 0; i < p.count; i++) {
       const stripe = Math.floor((Math.atan2(p.getZ(i), p.getX(i)) / Math.PI + 1) * 6.001) % 2 ? A : B; stripe.toArray(col, i * 3)
       const yy = p.getY(i); if (yy < 0) { const k = 1 - (yy / 9) ** 2 * 0.45; p.setXYZ(i, p.getX(i) * k + 0, yy * 1.3, p.getZ(i) * k) }
     }
     g.setAttribute('color', new BufferAttribute(col, 3)); g.computeVertexNormals()
     const b = new Builder(); b.box(0, -18, 0, 2.6, 2, 2.6, '#9a6d43'); for (const X of [-1.1, 1.1]) for (const Z of [-1.1, 1.1]) b.box(X, -16, Z, 0.12, 5, 0.12, '#5d4636')
-    const o = new Group(); o.add(new Mesh(g, wallMat), new Mesh(b.build(), wallMat)); o.position.set(x as number, y as number, z as number); o.userData.y = y; root.add(o); return o
+    const o = new Group(); o.add(new Mesh(g, plain), new Mesh(b.build(), plain)); o.position.set(x as number, y as number, z as number); o.userData.y = y; root.add(o); return o
   })
 
   // Clouds.
@@ -246,18 +210,32 @@ export function buildWorld() {
     const x = Math.cos(a) * r, z = Math.sin(a) * r
     puffs.push({ m: new Matrix4().compose(new Vector3(x, y, z), new Quaternion(), new Vector3(q, q * 0.3, q)), c: [x, y - 5, z, 46] })
   }
-  const cg = mergeVertices(new IcosahedronGeometry(1, 4).deleteAttribute('uv').deleteAttribute('normal'))
+  const cg = mergeVertices(new IcosahedronGeometry(1, 6).deleteAttribute('uv').deleteAttribute('normal'))
   cg.setAttribute('aCloud', new InstancedBufferAttribute(new Float32Array(puffs.flatMap((p) => p.c)), 4))
   const clouds = new InstancedMesh(cg, cloudMaterial(), puffs.length); puffs.forEach((p, i) => clouds.setMatrixAt(i, p.m)); clouds.frustumCulled = false; root.add(clouds)
 
   // Meadow around the rider.
   const mg = new InstancedBufferGeometry(), blades: number[] = []
-  // Each tuft is seven tapering blades that lean outward.
-  for (let i = 0; i < 7; i++) { const a = i * 2.4, r = 0.1 + i * 0.075, c = Math.cos(a) * r, d = Math.sin(a) * r, t = a + 1.2, w = 0.055, h = 0.62 + ((i * 5) % 7) * 0.06; blades.push(c - Math.cos(t) * w, 0, d - Math.sin(t) * w, c + Math.cos(t) * w, 0, d + Math.sin(t) * w, c * 1.6, h, d * 1.6) }
+  // Each tuft is nine tapering blades that lean outward.
+  for (let i = 0; i < 9; i++) { const a = i * 2.4, r = 0.08 + i * 0.065, c = Math.cos(a) * r, d = Math.sin(a) * r, t = a + 1.2, w = 0.036, h = 0.62 + ((i * 5) % 7) * 0.06; blades.push(c - Math.cos(t) * w, 0, d - Math.sin(t) * w, c + Math.cos(t) * w, 0, d + Math.sin(t) * w, c * 1.6, h, d * 1.6) }
   mg.setAttribute('position', new BufferAttribute(new Float32Array(blades), 3))
-  const count = 16000; mg.instanceCount = count
-  mg.setAttribute('aSeed', new InstancedBufferAttribute(new Float32Array(count * 3).map(() => rand()), 3))
-  const meadow = new Mesh(mg, meadowMaterial(hmap)); meadow.frustumCulled = false; root.add(meadow)
+  // One thick patch close by, and a wide one around it.
+  const meadows = ([[85, 0.85, 62000, 45], [330, 1.25, 90000, 130]] as const).map(([size, tall, count, upTo]) => {
+    const g = mg.clone(); g.instanceCount = count; g.setAttribute('aSeed', new InstancedBufferAttribute(new Float32Array(count * 3).map(() => Math.random()), 3))
+    const material = meadowMaterial(hmap, size, tall), mesh = new Mesh(g, material); mesh.frustumCulled = false; mesh.userData.meadow = true; root.add(mesh); return { g, material, mesh, count, upTo }
+  })
+
+  // Wake on the water behind her.
+  const RIBS = 90, trail: { x: number; z: number; sx: number; sz: number; t: number; k: number }[] = [], wg = new BufferGeometry(), wp = new BufferAttribute(new Float32Array(RIBS * 6), 3), wf = new BufferAttribute(new Float32Array(RIBS * 6), 3)
+  wg.setAttribute('position', wp); wg.setAttribute('aFoam', wf); wg.setIndex(Array.from({ length: RIBS - 1 }, (_, i) => [i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 1, i * 2 + 3, i * 2 + 2]).flat())
+  const wake = new Mesh(wg, wakeMaterial()); wake.frustumCulled = false; wake.renderOrder = 5; root.add(wake)
+  const drawWake = (t: number, p: Vector3) => {
+    const last = trail[0], gone = last ? Math.hypot(p.x - last.x, p.z - last.z) : 9
+    if (gone > 1.1) { const k = height(p.x, p.z) < -0.6 ? smooth(6, 2.2, p.y) : 0, dx = last ? (p.x - last.x) / gone : 0, dz = last ? (p.z - last.z) / gone : 1; trail.unshift({ x: p.x, z: p.z, sx: -dz, sz: dx, t, k: gone > 20 ? 0 : k }); if (trail.length > RIBS) trail.pop() }
+    wake.visible = trail.some((q) => q.k > 0.01); if (!wake.visible) return
+    for (let i = 0; i < RIBS; i++) { const q = trail[Math.min(i, trail.length - 1)], age = Math.min(1, (t - q.t) / 3.2), w = 0.35 + age * 4.2; for (const s of [0, 1]) { const e = s * 2 - 1; wp.setXYZ(i * 2 + s, q.x + q.sx * e * w, 0.14, q.z + q.sz * e * w); wf.setXYZ(i * 2 + s, e, age, i < trail.length ? q.k : 0) } }
+    wp.needsUpdate = wf.needsUpdate = true
+  }
 
   // Street lamps along the lanes and quay, and fireflies in the fields.
   const points = (list: number[], m: Material) => { const g = new BufferGeometry(); g.setAttribute('position', new BufferAttribute(new Float32Array(list), 3)); const o = new Points(g, m); o.frustumCulled = false; root.add(o) }
@@ -266,7 +244,7 @@ export function buildWorld() {
     const rho = 236 + ring * 29 + 1.5, x = BAY.x + Math.sin(a) * rho, z = BAY.z - Math.cos(a) * rho, y = height(x, z)
     lamps.push(x, y + 4.6, z); posts.at(x, y, z); posts.box(0, -1, 0, 0.16, 5.4, 0.16, '#33413f'); posts.box(0, 4.3, 0, 0.5, 0.6, 0.5, '#e9d9a8')
   }
-  for (const g of posts.tiles(TILE)) add(g, wallMat, false)
+  for (const g of posts.tiles(TILE)) add(g, plain, false)
   for (let i = 0; i < 9000 && flies.length < 4200; i++) { const x = (rand() - 0.5) * 1200, z = (rand() - 0.5) * 1200, y = height(x, z); if (y > 6 && y < 90 && townWeight(x, z) < 0.05) flies.push(x, y + 1 + rand() * 3, z) }
   points(lamps, lightsMaterial(5, 0)); points(flies, lightsMaterial(0.55, 1.6))
 
@@ -277,10 +255,10 @@ export function buildWorld() {
   const homes = [[0, 380, 90, 24], [240, 540, 60, 40], [-250, 520, 60, 36], [90, 120, 70, 62], [-600, 300, 90, 40], [560, 60, 80, 45]]
 
   const o = new Object3D()
-  const update = (t: number, focus: Vector3, detail: { trees: number; meadow: number }, above: number) => {
-    for (const g of groves) { const d = Math.hypot(g.x - focus.x, g.z - focus.z) - g.r, near = d < detail.trees + (g.near.visible ? 25 : 0); g.near.visible = near; g.far.visible = !near }
-    mg.instanceCount = Math.round(count * detail.meadow); meadow.visible = above < 110
-    ;(meadow.material as ReturnType<typeof meadowMaterial>).uniforms.uFocus.value.copy(focus)
+  let clock = 0
+  const update = (t: number, dt: number, focus: Vector3, detail: Level, above: number) => {
+    woods.update(focus.x, focus.z, detail.trees, detail.forest); drawWake((clock += dt), focus)
+    for (const m of meadows) { m.g.instanceCount = Math.round(m.count * detail.meadow); m.mesh.visible = above < m.upTo; m.material.uniforms.uFocus.value.copy(focus) }
     sea.position.set(focus.x, 0, focus.z)
     mills.forEach((m, i) => (m.rotation.z = t * 0.5 + i))
     balloons.forEach((b, i) => (b.position.y = b.userData.y + Math.sin(t * 0.25 + i * 2) * 7))
@@ -297,5 +275,5 @@ export function buildWorld() {
     })
     flock.instanceMatrix.needsUpdate = true
   }
-  return { root, update, train, tint: (c: Color) => (meadow.material as ReturnType<typeof meadowMaterial>).uniforms.uTint.value.copy(c), edge: HALF }
+  return { root, update, simpleWoods: woods.simple, train, sea, meadows: meadows.map((m) => m.mesh), tint: (c: Color) => meadows.forEach((m) => m.material.uniforms.uTint.value.copy(c)), edge: HALF }
 }

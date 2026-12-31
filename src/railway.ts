@@ -112,23 +112,37 @@ export function buildRailway(walls: Builder, panes: Builder, taken: [number, num
 export function buildTrain(rail: Railway, solid: Material, glass: Material) {
   const root = new Group()
   // Shapes face +z, with the rails at y = 0.
-  const wheels = (b: Builder, z: number, r: number) => { for (const s of [-1, 1]) for (let i = 0; i < 12; i++) { const p = (k: number, R: number) => { const a = (k / 12) * 6.2832; return [s * 1.02, r + Math.sin(a) * R, z + Math.cos(a) * R] }; b.tri([s * 1.02, r, z], p(i, r), p(i + 1, r), i % 3 ? '#33393c' : '#c8973f') } }
-  const barrel = (b: Builder, z0: number, z1: number, r: number, yy: number, c: string) => { for (let i = 0; i < 14; i++) { const p = (k: number, z: number) => { const a = (k / 14) * 6.2832; return [Math.cos(a) * r, yy + Math.sin(a) * r, z] }; b.quad(p(i, z1), p(i, z0), p(i + 1, z0), p(i + 1, z1), c); b.tri([0, yy, z1], p(i, z1), p(i + 1, z1), c) } }
+  const N = 32
+  const wheels = (b: Builder, z: number, r: number) => {
+    for (const s of [-1, 1]) for (let i = 0; i < N; i++) {
+      const p = (k: number, R: number, x = 1.02) => { const a = (k / N) * 6.2832; return [s * x, r + Math.sin(a) * R, z + Math.cos(a) * R] }, q = (a: number[], c: number[], d: number[], e: number[], col: string) => (s > 0 ? b.quad(d, c, a, e, col) : b.quad(a, c, d, e, col))
+      q(p(i, r), p(i + 1, r), p(i + 1, r * 0.82), p(i, r * 0.82), '#2b3033'); q(p(i, r, 0.9), p(i + 1, r, 0.9), p(i + 1, r), p(i, r), '#53595c')
+      b.tri([s * 0.96, r, z], p(i, r * 0.84, 0.96), p(i + 1, r * 0.84, 0.96), i % 4 ? '#1d2224' : '#b8483a'); b.tri([s * 1.05, r, z], p(i, r * 0.24, 1.05), p(i + 1, r * 0.24, 1.05), '#d9a548')
+    }
+  }
+  const barrel = (b: Builder, z0: number, z1: number, r: number, yy: number, c: string) => { for (let i = 0; i < N; i++) { const p = (k: number, z: number) => { const a = (k / N) * 6.2832; return [Math.cos(a) * r, yy + Math.sin(a) * r, z] }; b.quad(p(i, z1), p(i, z0), p(i + 1, z0), p(i + 1, z1), c); b.tri([0, yy, z1], p(i, z1), p(i + 1, z1), c) } }
   const E = new Builder(), Eg = new Builder(), T = new Builder(), C = new Builder(), Cg = new Builder(), TEAL = '#2f7a78', BRASS = '#d9a548', PLUM = '#74466f', CREAM = '#f3e6c8'
   E.box(0, 0.85, 0, 2.5, 0.5, 10.4, '#3a4446'); barrel(E, -1.2, 4.3, 1.18, 2.55, TEAL); barrel(E, 4.3, 4.9, 1.24, 2.55, '#33393c'); for (const z of [-0.6, 1.4, 3.3]) barrel(E, z, z + 0.16, 1.22, 2.55, BRASS)
-  E.tube(0, 3.5, 4, 0.34, 0.5, 1.5, '#33393c', 12); E.tube(0, 5, 4, 0.58, 0.58, 0.16, BRASS, 12); E.tube(0, 3.6, 1.9, 0.45, 0.32, 0.65, BRASS, 12); E.tube(0, 3.6, 0.2, 0.4, 0.36, 0.5, TEAL, 12)
+  E.tube(0, 3.5, 4, 0.34, 0.5, 1.5, '#33393c', 28); E.tube(0, 5, 4, 0.58, 0.58, 0.16, BRASS, 28); E.tube(0, 3.6, 1.9, 0.45, 0.32, 0.65, BRASS, 28); E.tube(0, 3.6, 0.2, 0.4, 0.36, 0.5, TEAL, 28)
   E.box(0, 1.3, -3, 2.9, 2.6, 3.4, TEAL); E.box(0, 3.9, -3, 0.2, 0.9, 3.4, TEAL); for (const x of [-1.35, 1.35]) for (const z of [-4.6, -1.4]) E.box(x, 3.9, z, 0.2, 1, 0.2, TEAL); E.box(0, 4.8, -3.1, 3.3, 0.28, 4.2, CREAM); E.box(0, 3.75, -3, 3, 0.16, 3.5, BRASS)
   E.quad([-1.2, 0.35, 5.3], [1.2, 0.35, 5.3], [1.2, 1.3, 4.9], [-1.2, 1.3, 4.9], '#c4573f'); Eg.box(0, 3.85, 4.75, 0.6, 0.6, 0.4, '#ffe9a8'); Eg.box(0, 4, -3, 2.7, 0.7, 3, '#40627e')
-  for (const z of [3.6, 2.4]) wheels(E, z, 0.5); for (const z of [0.9, -0.9, -2.7]) wheels(E, z, 0.85); for (const s of [-1, 1]) E.box(s * 1.12, 0.85, -0.9, 0.12, 0.2, 4.2, BRASS)
+  for (const z of [3.6, 2.4]) wheels(E, z, 0.5); for (const z of [0.9, -0.9, -2.7]) wheels(E, z, 0.85); for (const s of [-1, 1]) {
+    E.box(s * 1.12, 0.85, -0.9, 0.1, 0.16, 4.2, BRASS); E.box(s * 1.2, 0.72, 1.6, 0.08, 0.12, 2.6, '#c9ced0'); E.box(s * 1.05, 0.55, 3.1, 0.6, 0.62, 1.3, '#2c4a4c'); E.box(s * 1.05, 0.5, 3.75, 0.66, 0.72, 0.1, BRASS)
+    // Running board, handrail, pipes and rivets.
+    E.box(s * 1.2, 1.42, 1.6, 0.55, 0.07, 6.2, '#26393b'); E.limb([s * 1.24, 3, -1.2], [s * 1.24, 3, 4.6], 0.035, 0.035, BRASS, 6); for (let z = -1; z < 4.8; z += 1.1) E.limb([s * 1.1, 2.95, z], [s * 1.25, 3, z], 0.03, 0.03, BRASS, 5)
+    E.limb([s * 1.05, 2, 4.2], [s * 1.2, 1.5, 0.2], 0.06, 0.06, '#b87b45', 6); for (let k = 0; k < 14; k++) E.blob(s * 1.46, 1.5 + (k % 2) * 2.2, -4.55 + Math.floor(k / 2) * 0.5, 0.035, BRASS, BRASS, 1, 0, 0)
+    E.quad([s * 1.47, 1.7, -3 + s * 1.2], [s * 1.47, 1.7, -3 - s * 1.2], [s * 1.47, 3.4, -3 - s * 1.2], [s * 1.47, 3.4, -3 + s * 1.2], '#38908c'); E.box(s * 0.85, 0.75, 5.25, 0.3, 0.3, 0.5, '#33393c'); E.blob(s * 0.85, 0.9, 5.55, 0.22, '#53595c', '#33393c', 1, 3, 0)
+  }
+  barrel(E, 4.9, 4.98, 0.95, 2.55, '#454c50'); E.box(0, 2.5, 5, 1.5, 0.08, 0.06, BRASS); E.box(0, 1.8, 5, 0.08, 1.5, 0.06, BRASS)
   T.box(0, 0.9, 0, 2.7, 2.2, 6.4, TEAL); T.box(0, 3.1, 0, 2.85, 0.16, 6.6, BRASS); for (let i = 0; i < 7; i++) T.blob(Math.sin(i * 2.4) * 0.7, 3.2, (i - 3) * 0.8, 0.75, '#4a4a50', '#26262b', 0.7); for (const z of [-2.2, -0.9, 0.9, 2.2]) wheels(T, z, 0.5)
   C.box(0, 0.8, 0, 2.9, 1.5, 11, PLUM); C.box(0, 2.3, 0, 2.86, 1.7, 10.94, CREAM); C.box(0, 2.24, 0, 3, 0.12, 11.1, BRASS); C.box(0, 4, 0, 3.15, 0.25, 11.3, '#5a6b70'); C.box(0, 4.25, 0, 2.3, 0.3, 11, '#6b7d82'); C.box(0, 0.9, 0, 0.6, 0.5, 12.6, '#33393c')
-  for (const z of [-4, -2.8, 2.8, 4]) wheels(C, z, 0.45); for (const s of [-1, 1]) for (let k = -4; k <= 4; k++) { const z = k * 1.18, a = [s * 1.46, 2.55, z - s * -0.42], q = [s * 1.46, 2.55, z - s * 0.42]; Cg.quad(a, q, [q[0], 3.7, q[2]], [a[0], 3.7, a[2]], '#40627e') }
+  for (const z of [-4, -2.8, 2.8, 4]) wheels(C, z, 0.45); for (const s of [-1, 1]) for (let k = -4; k <= 4; k++) { const z = k * 1.18, a = [s * 1.46, 2.55, z - s * -0.42], q = [s * 1.46, 2.55, z - s * 0.42]; Cg.quad(a, q, [q[0], 3.7, q[2]], [a[0], 3.7, a[2]], '#40627e'); C.box(s * 1.44, 2.46, z, 0.1, 0.09, 0.96, BRASS); C.box(s * 1.44, 3.7, z, 0.1, 0.09, 0.96, BRASS); C.box(s * 1.45, 1, z + 0.59, 0.05, 2.95, 0.07, '#5d3659') }
 
   const mesh = (b: Builder, m: Material) => { const o = new Mesh(b.build(), m); o.castShadow = o.receiveShadow = true; return o }
   const engine = new Group(); engine.add(mesh(E, solid), mesh(Eg, glass)); const tender = mesh(T, solid); root.add(engine, tender)
   const inst = (g: BufferGeometry, m: Material, c: number) => { const o = new InstancedMesh(g, m, c); o.frustumCulled = false; root.add(o); return o }
   const COACHES = 6, coach = inst(C.build(), solid, COACHES), lit = inst(Cg.build(), glass, COACHES); coach.castShadow = true
-  const PUFFS = 40, steam = inst(new IcosahedronGeometry(1, 2), paint({ color: '#fbf7ef', scale: 0.8, strength: 0.18 }), PUFFS)
+  const PUFFS = 40, steam = inst(new IcosahedronGeometry(1, 8), paint({ vertex: 'transformed+=normal*(f3(position*1.7+instanceMatrix[3].xyz*.12)-.5)*.75;', color: '#fbf7ef', scale: 0.8, strength: 0.18 }), PUFFS)
 
   const a = new Vector3(), b = new Vector3(), o = new Object3D(), head = new Vector3()
   const pose = (s: number, half: number, to: Object3D) => { rail.point(s - half, a); rail.point(s + half, b); to.position.copy(a).add(b).multiplyScalar(0.5); to.lookAt(b.x * 2 - to.position.x, b.y * 2 - to.position.y, b.z * 2 - to.position.z) }

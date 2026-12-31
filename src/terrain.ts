@@ -68,14 +68,17 @@ export function solidTop(x: number, z: number) {
   return Math.max(0, t, height(x, z))
 }
 
+/** Heights at the land's own points, so that grass and foam sit exactly on it. */
+const SEG = 500, grid = new Uint16Array((SEG + 1) ** 2)
+
 /** The land as square tiles that share their points. */
 export function terrainTiles() {
-  const seg = 340
+  const seg = SEG
   const g = new PlaneGeometry(HALF * 2, HALF * 2, seg, seg).rotateX(-Math.PI / 2)
   const p = g.attributes.position
-  for (let i = 0; i < p.count; i++) p.setY(i, height(p.getX(i), p.getZ(i)))
+  for (let i = 0; i < p.count; i++) { const y = height(p.getX(i), p.getZ(i)); p.setY(i, y); grid[i] = DataUtils.toHalfFloat(y) }
   g.computeVertexNormals()
-  const T = 34, all = g.index!.array, out: BufferGeometry[] = []
+  const T = 50, all = g.index!.array, out: BufferGeometry[] = []
   for (let a = 0; a < seg; a += T) for (let b = 0; b < seg; b += T) {
     const index: number[] = [], box = new Box3(), v = new Vector3()
     for (let j = a; j < a + T; j++) for (let i = b; i < b + T; i++) for (let k = 0; k < 6; k++) { const n = all[(j * seg + i) * 6 + k]; index.push(n); box.expandByPoint(v.fromBufferAttribute(p, n)) }
@@ -86,12 +89,9 @@ export function terrainTiles() {
   return out
 }
 
-/** Land height for the sea shader, which draws shallows and foam from it. */
+/** Land height for the sea and meadow shaders. Call it after `terrainTiles`. */
 export function heightTexture() {
-  const n = 512, d = new Uint16Array(n * n)
-  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++)
-    d[j * n + i] = DataUtils.toHalfFloat(height(((i + 0.5) / n * 2 - 1) * HALF, ((j + 0.5) / n * 2 - 1) * HALF))
-  const t = new DataTexture(d, n, n, RedFormat, HalfFloatType)
+  const t = new DataTexture(grid, SEG + 1, SEG + 1, RedFormat, HalfFloatType)
   t.magFilter = t.minFilter = LinearFilter
   t.needsUpdate = true
   return t
