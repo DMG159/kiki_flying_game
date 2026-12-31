@@ -1,0 +1,7 @@
+{
+  // Cloudflare serves the built game as static files. Every push to main builds and deploys it.
+  "name": "thistledown",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "assets": { "directory": "./dist" }
+}

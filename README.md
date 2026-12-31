@@ -23,7 +23,7 @@ npm run build         # dist/: installable, works offline once visited
 npm run build:single  # dist-single/index.html: the whole game in one file
 ```
 
-To install it as an app, host `dist/` on any HTTPS site, open it on the phone and choose "Add to Home screen".
+The game is live at https://thistledown.dmg159.workers.dev. Each push to `main` updates it. To install it as an app, open that address on the phone and choose "Install app" or "Add to Home screen".
 
 ## Where things are
 
