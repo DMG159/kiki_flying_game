@@ -54,6 +54,18 @@ export class Builder {
     }
     g.dispose()
   }
+  /** Loose leaves over a round crown, which break up its outline like dabs of a brush. */
+  leaves(x: number, y: number, z: number, r: number, light: string, dark: string, count: number, rand: () => number, size = 0.5) {
+    const L = new Color(light), D = new Color(dark)
+    for (let i = 0; i < count; i++) {
+      const h = 1 - ((i + 0.5) / count) * 1.8, a = i * 2.4, q = Math.sqrt(1 - h * h), n = new Vector3(Math.cos(a) * q, h, Math.sin(a) * q)
+      const c = n.clone().multiplyScalar(r * (0.92 + rand() * 0.2)); c.y *= 0.85; c.add(new Vector3(x, y, z))
+      const u = new Vector3(rand() - 0.5, rand() - 0.5, rand() - 0.5).cross(n).normalize(), w = n.clone().cross(u).addScaledVector(n, rand() - 0.2).normalize()
+      this.c.copy(D).lerp(L, Math.min(1, Math.max(0, h * 0.5 + 0.35 + rand() * 0.4)))
+      const N = n.multiplyScalar(0.7).add(new Vector3(x, 0.4, z).multiplyScalar(0.25)).normalize(), s = size * (0.7 + rand() * 0.7)
+      for (const t of [0, 2.3, 4.1]) { const p = c.clone().addScaledVector(u, Math.cos(t) * s).addScaledVector(w, Math.sin(t) * s); this.pos.push(p.x, p.y, p.z); this.nor.push(N.x, N.y, N.z); this.col.push(this.c.r, this.c.g, this.c.b) }
+    }
+  }
   build() {
     const g = new BufferGeometry()
     g.setAttribute('position', new BufferAttribute(new Float32Array(this.pos), 3))

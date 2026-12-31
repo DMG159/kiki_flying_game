@@ -22,7 +22,7 @@ function cloth(w: number, h: number) {
 
 /** Wren: a high curly puff, a small tilted witch hat, a violet dress scattered with stars and moons, a teal capelet, striped stockings, a streaming sash, and a snowy owlet. Faces -z. */
 export function Rider({ motion }: { motion: { speed: number; turn: number } }) {
-  const head = useRef<Group>(null), puff = useRef<Group>(null), owl = useRef<Group>(null)
+  const body = useRef<Group>(null), head = useRef<Group>(null), puff = useRef<Group>(null), owl = useRef<Group>(null)
   const { solid, hat, twigs, owlGeo, puffGeo, mat, clothMats } = useMemo(() => {
     const mat = paint({ vertexColors: true, scale: 7, strength: 0.06, haze: false, side: DoubleSide })
     const b = new Builder(), h = new Builder(), t = new Builder(), o = new Builder(), r = new Builder()
@@ -111,14 +111,16 @@ export function Rider({ motion }: { motion: { speed: number; turn: number } }) {
       const a = (u * 1.3 - 0.15) * Math.PI, r = 0.1 + v * 0.13, f = Math.sin(t * (6 + k * 8) + u * 9 - v * 4) * 0.03 * v * (0.4 + k)
       return [Math.cos(a) * (r + 0.02 + f), 0.58 - v * (0.24 - k * 0.06) + f, 0.02 + Math.sin(a) * r + v * v * (0.05 + k * 0.2)]
     })
-    head.current!.rotation.set(0.18 + Math.sin(t * 0.9) * 0.03, -turn * 0.45, turn * 0.1)
+    // She leans into speed, sits up when slow, and shifts her weight in the turns.
+    body.current!.rotation.set(-0.12 - k * 0.34 + Math.sin(t * 1.7) * 0.025, -0.16 - turn * 0.18, turn * 0.16 + Math.sin(t * 1.1) * 0.035)
+    head.current!.rotation.set(0.18 + k * 0.1 + Math.sin(t * 0.9) * 0.03, -turn * 0.5 + 0.1 + Math.sin(t * 0.37) * 0.22, turn * 0.1)
     puff.current!.rotation.set(k * 0.28 + Math.sin(t * 7) * 0.05, 0, turn * 0.16 + Math.sin(t * 4.3) * 0.05)
     owl.current!.rotation.set(-0.12, Math.sin(t * 0.5) > 0.75 ? 0.9 : 0, Math.sin(t * 2) * 0.05 + turn * 0.12)
   })
   return (
     <group>
       <mesh geometry={twigs} material={mat} castShadow />
-      <group position={[0, 0.05, 0]} rotation={[-0.3, 0, 0]}>
+      <group ref={body} position={[0, 0.05, 0]}>
         <mesh geometry={solid} material={mat} castShadow />
         <mesh geometry={coat.g} material={clothMats[0]} castShadow receiveShadow frustumCulled={false} />
         <mesh geometry={sash.g} material={clothMats[1]} castShadow frustumCulled={false} />

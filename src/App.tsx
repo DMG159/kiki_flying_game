@@ -1,7 +1,7 @@
 import { Canvas } from '@react-three/fiber'
 import { useEffect, useRef, useState } from 'react'
 import { PCFShadowMap } from 'three'
-import { setMuted, startWind } from './audio'
+import { setMuted, startSound } from './audio'
 import { Game, flight } from './Game'
 import { bindInput, input } from './input'
 import type { MoodName } from './paint'
@@ -42,7 +42,7 @@ export function App() {
   const next = ORDER[(ORDER.indexOf(mood) + 1) % 3]
   return (
     <main className={mood}>
-      <Canvas shadows={{ type: PCFShadowMap }} dpr={Math.min(devicePixelRatio, 1.6)} gl={{ antialias: false, powerPreference: 'high-performance' }} flat camera={{ near: 0.3, far: 6000 }}>
+      <Canvas shadows={{ type: PCFShadowMap }} dpr={Math.min(devicePixelRatio, 2)} gl={{ antialias: false, powerPreference: 'high-performance' }} flat camera={{ near: 0.3, far: 6000 }}>
         <Game mood={mood} playing={playing} facing={facing} />
       </Canvas>
       <div ref={pad} className="pad" />
@@ -68,7 +68,7 @@ export function App() {
         <section>
           <h1>Thistledown</h1>
           <p>Take Wren and her owlet out over the island. There is nowhere you have to be.</p>
-          <button onClick={() => { startWind(); setPlaying(true) }}>Fly</button>
+          <button onClick={() => { startSound(); setPlaying(true) }}>Fly</button>
         </section>
       )}
     </main>

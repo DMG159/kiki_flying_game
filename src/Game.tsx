@@ -15,10 +15,10 @@ const quad = new Mesh(new PlaneGeometry(2, 2)), flat = new Scene(), flatCam = ne
 quad.frustumCulled = false; flat.add(quad)
 
 /** Flight state. Kept outside React, because it changes every frame. */
-export const flight = { pos: new Vector3(-28, 64, 330), yaw: 0.12, pitch: 0, roll: 0, speed: 24, turn: 0, near: 0 }
+export const flight = { pos: new Vector3(-455, 96, -70), yaw: -2.2, pitch: 0, roll: 0, speed: 24, turn: 0, near: 0 }
 
 export function Game({ mood, playing, facing }: { mood: MoodName; playing: boolean; facing: boolean }) {
-  const { gl, scene, camera, setDpr } = useThree()
+  const { gl, scene, camera } = useThree()
   const world = useMemo(buildWorld, [])
   const rider = useRef<Group>(null), sun = useRef<DirectionalLight>(null), fill = useRef<HemisphereLight>(null)
   const gfx = useMemo(() => {
@@ -28,7 +28,7 @@ export function Game({ mood, playing, facing }: { mood: MoodName; playing: boole
     return { sky, dome, bake: skyBakeMaterial(), a: target(), b: target(), blur: blurMaterial(), oil: oilMaterial() }
   }, [])
   const look = useRef({ pos: new Vector3(), at: new Vector3(), roll: 0, fresh: true, blur: 0, orbit: 2.6 })
-  const perf = useRef({ t: 0, n: 0, dpr: 0 })
+  const perf = useRef({ t: 0, n: 0, scale: 0 })
 
   const pass = (m: Material, to: WebGLRenderTarget | null) => { quad.material = m; gl.setRenderTarget(to); gl.render(flat, flatCam) }
 
@@ -79,8 +79,9 @@ export function Game({ mood, playing, facing }: { mood: MoodName; playing: boole
     const L = look.current, fast = smooth(28, 66, f.speed), tall = cam.aspect < 1
     // The title and the "See her" view swing around to her face.
     L.orbit = damp(L.orbit, !playing ? 2.62 : facing ? 2.9 : 0, 2.6, dt)
+    if (keepSharp && playing && !facing) L.orbit = 0
     const o = smooth(0, 2.6, L.orbit)
-    const back = (tall ? 6.6 : 5.6) + fast * 1.2 - o * (tall ? 2.3 : 1.9), lag = f.yaw + f.turn * 0.22 + L.orbit, up = mix(1.55 - f.pitch * 2.2, 0.75, o)
+    const back = (tall ? 6.6 : 5.6) + fast * 1.2 - o * (tall ? 2.3 : 1.9), lag = f.yaw + f.turn * 0.22 + L.orbit + (tall ? 0.2 : 0.34) * (1 - o), up = mix(1.55 - f.pitch * 2.2, 0.75, o)
     const want = new Vector3(p.x + Math.sin(lag) * back, p.y + up, p.z + Math.cos(lag) * back)
     want.y = Math.max(want.y, Math.min(solidTop(want.x, want.z), p.y + 5) + 0.7)
     const far = 7 * (1 - o), at = new Vector3(p.x + fx * far, p.y + mix(0.75 + Math.sin(f.pitch) * 6, tall ? 0.1 : 0.55, o), p.z + fz * far)
@@ -101,23 +102,24 @@ export function Game({ mood, playing, facing }: { mood: MoodName; playing: boole
 
     // Paint the frame: scene, then speed blur, then oil brush.
     const size = gl.getDrawingBufferSize(new Vector2())
-    if (gfx.a.width !== size.x || gfx.a.height !== size.y) { gfx.a.setSize(size.x, size.y); gfx.b.setSize(size.x, size.y) }
+    // The scene may be drawn smaller, but the brush pass always runs at full size, so edges stay smooth.
+    const q = perf.current; if (!q.scale) q.scale = Math.min(1, 1.5 / gl.getPixelRatio())
+    const w = Math.round(size.x * q.scale), h = Math.round(size.y * q.scale)
+    if (gfx.a.width !== w || gfx.a.height !== h) { gfx.a.setSize(w, h); gfx.b.setSize(w, h) }
     const close = 1 - smooth(4, 70, p.y - solidTop(p.x, p.z))
     L.blur = damp(L.blur, (1 - o) * fast * (0.06 + 0.12 * close), 5, dt)
     const sc = new Vector3().copy(p).project(cam)
     gfx.blur.uniforms.uMap.value = gfx.a.texture; gfx.blur.uniforms.uAmount.value = L.blur; gfx.blur.uniforms.uCentre.value.set(sc.x / 2 + 0.5, sc.y / 2 + 0.5, cam.aspect)
     gfx.oil.uniforms.uMap.value = gfx.b.texture
-    const brush = Math.max(1, Math.min(size.x, size.y) / 520); gfx.oil.uniforms.uPx.value.set(brush / size.x, brush / size.y, 0)
+    const brush = Math.max(1, Math.min(size.x, size.y) / 560); gfx.oil.uniforms.uPx.value.set(brush / size.x, brush / size.y, 0); gfx.oil.uniforms.uKeep.value.set(sc.x / 2 + 0.5, sc.y / 2 + 0.52, 1 + 1.4 * o)
     gl.setRenderTarget(gfx.a); gl.render(scene, cam)
     pass(gfx.blur, gfx.b); pass(gfx.oil, null)
 
-    // Trade sharpness for smoothness on slower phones.
-    const q = perf.current; q.t += raw; q.n++
-    if (!q.dpr) q.dpr = gl.getPixelRatio()
+    // Trade scene detail for smoothness on slower phones.
+    q.t += raw; q.n++
     if (q.t > 1.5) {
       const fps = q.n / q.t; q.t = q.n = 0
-      const next = clamp(fps < 40 && !keepSharp ? q.dpr * 0.85 : q.dpr, 0.6, 2)
-      if (!document.hidden && next < q.dpr - 0.02) { q.dpr = next; setDpr(next) }
+      if (fps < 40 && !keepSharp && !document.hidden) q.scale = clamp(q.scale * 0.85, 0.4, 1)
     }
   }, 1)
 

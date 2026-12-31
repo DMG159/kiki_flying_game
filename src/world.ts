@@ -1,8 +1,8 @@
-import { BufferAttribute, Color, DoubleSide, Group, IcosahedronGeometry, InstancedBufferAttribute, InstancedBufferGeometry, InstancedMesh, Matrix4, Mesh, Object3D, PlaneGeometry, Quaternion, SphereGeometry, Vector3, type BufferGeometry, type Material } from 'three'
+import { BufferAttribute, BufferGeometry, Color, DoubleSide, Group, IcosahedronGeometry, InstancedBufferAttribute, InstancedBufferGeometry, InstancedMesh, Matrix4, Mesh, Object3D, PlaneGeometry, Points, Quaternion, SphereGeometry, Vector3, type Material } from 'three'
 import { Builder } from './builder'
 import { fbm, noise, rng } from './noise'
 import { BAY, HALF, LIGHTHOUSE, height, heightTexture, stamp, terrainGeometry, townWeight } from './terrain'
-import { GLOW, ROOF_CODE, TERRAIN_CODE, cloudMaterial, meadowMaterial, paint, waterMaterial } from './paint'
+import { GLOW, ROOF_CODE, TERRAIN_CODE, cloudMaterial, lightsMaterial, meadowMaterial, paint, waterMaterial } from './paint'
 
 const WALLS = ['#f6ead2', '#f0d9b0', '#eec79b', '#e9b79c', '#f7f1e4', '#dfe0cf', '#cfdadd', '#e8cf8f', '#d99f80']
 const ROOFS = ['#b85a41', '#a44f3b', '#c27050', '#96493a', '#b8704f', '#5d7480']
@@ -57,6 +57,17 @@ export function buildWorld() {
     windows(w, d, floors, sh, shop)
     if (shop) { const a = pick(['#d7543f', '#3f7f86', '#e0a63c', '#f3ead6']); for (let i = 0; i < 6; i++) { const u = (i / 6 - 0.5) * w * 0.9, v = u + (w * 0.9) / 6; roofs.quad([u, 2.7, d / 2 + 1.7], [v, 2.7, d / 2 + 1.7], [v, 3.4, d / 2 + 0.1], [u, 3.4, d / 2 + 0.1], i % 2 ? '#f8f0de' : a) } }
     else walls.quad([-0.6, 0, d / 2 + 0.2], [0.6, 0, d / 2 + 0.2], [0.6, 2.3, d / 2 + 0.2], [-0.6, 2.3, d / 2 + 0.2], sh)
+    // Dormers, balconies, climbing green and roof pots, so that no two houses match.
+    const slopeY = (z0: number) => H + rise * (1 - z0 / (d / 2))
+    if (rand() < 0.55) for (const u of w > 10 ? [-w * 0.24, w * 0.24] : [0]) {
+      const zf = d * 0.36, y0 = slopeY(zf) - 0.1
+      walls.box(u, y0 - 0.6, zf - 1.1, 1.7, 2.1, 2.2, wall); panes.quad([u - 0.45, y0, zf + 0.06], [u + 0.45, y0, zf + 0.06], [u + 0.45, y0 + 1.2, zf + 0.06], [u - 0.45, y0 + 1.2, zf + 0.06], '#40627e')
+      for (const s of [-1, 1]) roofs.quad([u, y0 + 2.4, zf + 0.35], [u + s * 1.2, y0 + 1.35, zf + 0.35], [u + s * 1.2, y0 + 1.35, zf - 2.3], [u, y0 + 2.4, zf - 2.3], roof)
+      walls.tri([u - 0.85, y0 + 1.5, zf], [u + 0.85, y0 + 1.5, zf], [u, y0 + 2.3, zf], wall)
+    }
+    if (floors > 1 && rand() < 0.5) { const f = 1 + Math.floor(rand() * (floors - 1)), u = (rand() - 0.5) * w * 0.4, by = f * 3.1 + 0.6; walls.box(u, by, d / 2 + 0.55, 3.4, 0.16, 1.1, '#d8c6a2'); for (let k = -3; k <= 3; k++) walls.box(u + k * 0.55, by + 0.16, d / 2 + 1.05, 0.07, 0.9, 0.07, '#3f4d50'); walls.box(u, by + 1.02, d / 2 + 1.05, 3.4, 0.08, 0.1, '#3f4d50'); for (const k of [-1.1, 0, 1.1]) walls.blob(u + k, by + 0.6, d / 2 + 0.85, 0.42, pick(['#e0604c', '#8fae4a', '#e79ab0']), '#4d7434') }
+    if (rand() < 0.32) { const s = rand() < 0.5 ? -1 : 1; for (let k = 0; k < 11; k++) { const v = rand() ** 1.6 * H * 0.85; walls.blob(s * (w / 2 - 0.4 - rand() * (1 - v / H) * w * 0.45), v, d / 2 + 0.12, 0.55 + rand() * 0.5, '#7f9f3f', '#3a632b', 0.9) } }
+    if (rand() < 0.4) { const ww = w * 0.45, wx = (rand() < 0.5 ? -1 : 1) * w * 0.26, wh = H * (0.45 + rand() * 0.25), z0 = d / 2 + 1.6; walls.box(wx, -7, z0 - 0.8, ww, wh + 7, 3.4, pick(WALLS)); roofs.quad([wx - ww / 2 - 0.3, wh - 0.1, z0 + 1.3], [wx + ww / 2 + 0.3, wh - 0.1, z0 + 1.3], [wx + ww / 2 + 0.3, wh + 1.5, d / 2], [wx - ww / 2 - 0.3, wh + 1.5, d / 2], pick(ROOFS)); panes.quad([wx - 0.6, 0.8, z0 + 0.96], [wx + 0.6, 0.8, z0 + 0.96], [wx + 0.6, 2.4, z0 + 0.96], [wx - 0.6, 2.4, z0 + 0.96], '#40627e') }
     const r = Math.min(w, d) / 2
     for (const u of [-1, 0, 1]) stamp(x + Math.cos(yaw) * u * (w / 2 - r), z - Math.sin(yaw) * u * (w / 2 - r), r, base + H + rise * 0.75)
     taken.push([x, z, Math.max(w, d) * 0.62])
@@ -72,7 +83,7 @@ export function buildWorld() {
       const ave = Math.abs((((a / 0.35 + 0.5) % 1) + 1) % 1 - 0.5) * 0.35 * rho
       const x = BAY.x + Math.sin(a) * rho, z = BAY.z - Math.cos(a) * rho
       if (ave < 4.4 + w / 2 || Math.hypot(x, z - 78) < 31 || rand() < 0.04 + ring * 0.035 + Math.abs(a) * 0.08) continue
-      house(x, z, -a, w, 9 + rand() * 3, Math.max(1, Math.round(4.2 - ring * 0.3 - Math.abs(a) * 0.6 + rand() * 1.3)))
+      house(x, z, -a + (rand() - 0.5) * 0.16, w, 8.5 + rand() * 3.5, Math.max(1, Math.round(4.4 - ring * 0.32 - Math.abs(a) * 0.6 + (rand() - 0.35) * 2.6)))
     }
   }
   // Clock tower on the square.
@@ -177,21 +188,22 @@ export function buildWorld() {
   // Trees: round broadleaf, pine and cypress.
   const kinds = [new Builder(), new Builder(), new Builder()]
   kinds[0].tube(0, -1, 0, 0.55, 0.32, 5, '#5d4636', 6)
-  for (const [x, y, z, r] of [[0, 6.6, 0, 2.9], [1.9, 5.4, 0.6, 2.1], [-1.7, 5.2, 1, 2.2], [0.1, 5.1, -1.9, 2.1], [0.4, 8.4, 0.3, 1.9]]) kinds[0].blob(x, y, z, r, '#86a83a', '#2f5a24')
+  for (const [x, y, z, r] of [[0, 6.6, 0, 2.9], [1.9, 5.4, 0.6, 2.1], [-1.7, 5.2, 1, 2.2], [0.1, 5.1, -1.9, 2.1], [0.4, 8.4, 0.3, 1.9]]) { kinds[0].blob(x, y, z, r, '#7a9c34', '#24491f'); kinds[0].leaves(x, y, z, r, '#b3c24a', '#2c5522', Math.round(r * 16), rand, 0.62) }
   kinds[1].tube(0, -1, 0, 0.45, 0.25, 4, '#5a4334', 6)
   for (let i = 0; i < 4; i++) kinds[1].tube(0, 2 + i * 2.3, 0, 3 - i * 0.62, 0.15, 4, ['#1f4a35', '#28573a', '#336640', '#437548'][i], 8)
+  for (let i = 0; i < 90; i++) { const k = i / 90, a = i * 2.4, R = (1 - k) * 3 + 0.25, y = 2.2 + k * 10.2; const x = Math.cos(a) * R, z = Math.sin(a) * R, c = Math.cos(a), d = Math.sin(a); kinds[1].tri([x * 0.45 - d * 0.5, y + 0.9, z * 0.45 + c * 0.5], [x * 0.45 + d * 0.5, y + 0.9, z * 0.45 - c * 0.5], [x * 1.18, y - 0.45, z * 1.18], ['#2a5a3b', '#3a6e42', '#54864a'][i % 3]) }
   kinds[2].tube(0, -1, 0, 0.3, 0.3, 2, '#5a4334', 5); kinds[2].blob(0, 6, 0, 1.45, '#4d7a3c', '#1f4a2c', 3.7)
   const spots: Matrix4[][] = [[], [], []], up = new Vector3(0, 1, 0)
   for (let i = 0; i < 30000 && spots[0].length + spots[1].length < 2500; i++) {
     const x = (rand() - 0.5) * 1700, z = (rand() - 0.5) * 1700, y = height(x, z)
     if (y < 5 || y > 140) continue
     const t = townWeight(x, z), wood = fbm(x * 0.008 + 30, z * 0.008 + 30, 3)
-    if (t > 0.1 ? rand() > 0.1 : wood < 0.52 && rand() > 0.045) continue
+    if (t > 0.1 ? rand() > 0.34 : wood < 0.52 && rand() > 0.045) continue
     if (Math.abs(height(x + 4, z) - y) + Math.abs(height(x, z + 4) - y) > 6 || !free(x, z, 1.5) || (Math.abs(z - V.z) < 9 && x > V.x0 - 30 && x < V.x1 + 30)) continue
     const pine = t < 0.1 && noise(x * 0.004 + 9, z * 0.004) * 60 + y > 74
     const k = pine ? 1 : rand() < (t > 0.1 ? 0.4 : 0.07) ? 2 : 0, s = (t > 0.1 ? 0.6 : 0.9) + rand() * 0.6
     spots[k].push(new Matrix4().compose(new Vector3(x, y, z), new Quaternion().setFromAxisAngle(up, rand() * 6.3), new Vector3(s, s * (0.9 + rand() * 0.3), s)))
-    if (k < 2) stamp(x, z, 1.5, y + (k ? 9 : 7) * s)
+    stamp(x, z, 1.5, y + [7, 9, 10][k] * s)
   }
   const sway = 'transformed.x+=sin(uTime*1.3+(instanceMatrix[3].x+instanceMatrix[3].z)*.08)*.012*position.y*position.y*.4;'
   const leaf = paint({ vertexColors: true, scale: 1.5, strength: 0.5, vertex: sway, side: DoubleSide })
@@ -243,17 +255,35 @@ export function buildWorld() {
       puffs.push({ m: new Matrix4().compose(new Vector3(c[0] + u * s * 1.75, c[1] + h * s * 0.85, c[2] + (rand() - 0.5) * s * 1.2), new Quaternion(), new Vector3(q, q * 0.86, q)), c })
     }
   }
+  // A far-off carpet of cloud, for flying above.
+  for (let i = 0; i < 230; i++) {
+    const a = i * 2.4, r = 620 + Math.sqrt(i / 230) * 880, q = 55 + rand() * 75, y = 205 + rand() * 26
+    const x = Math.cos(a) * r, z = Math.sin(a) * r
+    puffs.push({ m: new Matrix4().compose(new Vector3(x, y, z), new Quaternion(), new Vector3(q, q * 0.3, q)), c: [x, y - 5, z, 46] })
+  }
   const cg = new IcosahedronGeometry(1, 4)
   cg.setAttribute('aCloud', new InstancedBufferAttribute(new Float32Array(puffs.flatMap((p) => p.c)), 4))
   const clouds = new InstancedMesh(cg, cloudMaterial(), puffs.length); puffs.forEach((p, i) => clouds.setMatrixAt(i, p.m)); clouds.frustumCulled = false; root.add(clouds)
 
   // Meadow around the rider.
   const mg = new InstancedBufferGeometry(), blades: number[] = []
-  for (let i = 0; i < 3; i++) { const a = i * 2.1, c = Math.cos(a) * 0.22, s = Math.sin(a) * 0.22; blades.push(c - 0.13, 0, s, c + 0.13, 0, s, c * 1.7 + 0.1, 0.75, s * 1.7, c - 0.13, 0, s, c * 1.7 + 0.1, 0.75, s * 1.7, c * 1.7 - 0.12, 0.72, s * 1.7) }
+  // Each tuft is seven tapering blades that lean outward.
+  for (let i = 0; i < 7; i++) { const a = i * 2.4, r = 0.1 + i * 0.075, c = Math.cos(a) * r, d = Math.sin(a) * r, t = a + 1.2, w = 0.055, h = 0.62 + ((i * 5) % 7) * 0.06; blades.push(c - Math.cos(t) * w, 0, d - Math.sin(t) * w, c + Math.cos(t) * w, 0, d + Math.sin(t) * w, c * 1.6, h, d * 1.6) }
   mg.setAttribute('position', new BufferAttribute(new Float32Array(blades), 3))
-  const count = 11000; mg.instanceCount = count
+  const count = 16000; mg.instanceCount = count
   mg.setAttribute('aSeed', new InstancedBufferAttribute(new Float32Array(count * 3).map(() => rand()), 3))
   const meadow = new Mesh(mg, meadowMaterial(hmap)); meadow.frustumCulled = false; root.add(meadow)
+
+  // Street lamps along the lanes and quay, and fireflies in the fields.
+  const points = (list: number[], m: Material) => { const g = new BufferGeometry(); g.setAttribute('position', new BufferAttribute(new Float32Array(list), 3)); const o = new Points(g, m); o.frustumCulled = false; root.add(o) }
+  const lamps: number[] = [], flies: number[] = [], posts = new Builder()
+  for (let ring = 0; ring < 9; ring++) for (let a = -1.38; a < 1.38; a += 20 / (236 + ring * 29)) {
+    const rho = 236 + ring * 29 + 1.5, x = BAY.x + Math.sin(a) * rho, z = BAY.z - Math.cos(a) * rho, y = height(x, z)
+    lamps.push(x, y + 4.6, z); posts.at(x, y, z); posts.box(0, -1, 0, 0.16, 5.4, 0.16, '#33413f'); posts.box(0, 4.3, 0, 0.5, 0.6, 0.5, '#e9d9a8')
+  }
+  add(posts.build(), wallMat)
+  for (let i = 0; i < 9000 && flies.length < 4200; i++) { const x = (rand() - 0.5) * 1200, z = (rand() - 0.5) * 1200, y = height(x, z); if (y > 6 && y < 90 && townWeight(x, z) < 0.05) flies.push(x, y + 1 + rand() * 3, z) }
+  points(lamps, lightsMaterial(5, 0)); points(flies, lightsMaterial(0.55, 1.6))
 
   // Gulls.
   const gg = new Builder(); for (const s of [-1, 1]) { gg.tri([0, 0, -0.25], [s * 1.5, 0, 0.12], [0, 0, 0.3], '#ffffff') } gg.tri([0, 0.05, -0.6], [0.14, 0.05, 0.5], [-0.14, 0.05, 0.5], '#f4f1ea')

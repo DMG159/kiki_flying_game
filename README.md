@@ -12,7 +12,7 @@ Built with React, React Three Fiber and Three.js. All models, textures and sound
 | Boost | Hold Boost | Shift |
 | Slow | Hold Slow | Space |
 
-The buttons at the top look back at Wren, change the time of day, and turn the wind sound on or off.
+The buttons at the top look back at Wren, change the time of day, and turn the music and wind on or off.
 
 ## Run it
 
@@ -30,4 +30,5 @@ To install it as an app, host `dist/` on any HTTPS site, open it on the phone an
 - `src/Game.tsx`: flight, camera and the frame's paint passes
 - `src/Rider.tsx`: Wren, her broom and the owlet
 - `src/world.ts`, `src/terrain.ts`: the island and everything on it
+- `src/music.ts`: the waltz, an original piece written for this game and played in code, so it needs no license
 - `src/paint.ts`: materials, the oil-paint filter, and the day, dusk and night palettes (`MOODS`)
